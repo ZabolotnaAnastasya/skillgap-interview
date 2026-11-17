@@ -1,0 +1,19 @@
+# Залежності та збірка
+node_modules/
+dist/
+client/dist/
+
+# Конфігурація та змінні середовища
+.env
+.env.local
+
+# Системні файли та IDE
+.DS_Store
+.idea/
+.vscode/
+
+# Завдання та методичні матеріали курсової роботи
+task/
+
+# Тимчасове локальне сховище
+server/db/runtime_storage.json

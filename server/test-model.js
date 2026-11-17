@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import {
+  computeEffectiveDecayRate,
+  evaluateSkillWithForgetting,
+  computeFlagMovement,
+  calculateVacancyMatchAndRoadmap
+} from './services/mathModel.js';
+import {
+  parseVacancyWithLLM,
+  evaluateCandidateAnswer
+} from './services/geminiService.js';
+import { SEED_SKILLS, SEED_VACANCIES, SEED_QUESTIONS } from './db/seedData.js';
+
+console.log('🧪 Запуск модульних тестів математичної моделі та LLM-парсера...');
+
+// Тест 1: Зменшення коефіцієнта забування після повторних сезонних підтверджень (SM-2)
+const lambda0 = computeEffectiveDecayRate(0.0045, 0);
+const lambda2 = computeEffectiveDecayRate(0.0045, 2);
+assert.ok(lambda2 < lambda0, 'Коефіцієнт забування має зменшуватись після сезонних підтверджень');
+console.log(`✅ Тест 1 пройдено: lambda(0)=${lambda0.toFixed(5)} > lambda(2)=${lambda2.toFixed(5)}`);
+
+// Тест 2: Рух флажка з підказкою та без підказки
+const moveWithoutHint = computeFlagMovement({
+  currentMastery: 65,
+  scoreRatio: 1.0,
+  difficulty: 2,
+  questionType: 'theory',
+  usedHint: false
+});
+const moveWithHint = computeFlagMovement({
+  currentMastery: 65,
+  scoreRatio: 1.0,
+  difficulty: 2,
+  questionType: 'theory',
+  usedHint: true
+});
+assert.ok(
+  moveWithoutHint.deltaMastery > moveWithHint.deltaMastery,
+  'Приріст флажка без підказки має бути більшим, ніж із підказкою'
+);
+console.log(
+  `✅ Тест 2 пройдено: рух флажка без підказки (+${moveWithoutHint.deltaMastery}%) > з підказкою (+${moveWithHint.deltaMastery}%)`
+);
+
+// Тест 3: Сезонне перепідтвердження через 90 днів
+const sampleSkill = {
+  id: 'us_test',
+  userId: 'u1',
+  skillId: 'nodejs_backend',
+  masteryScore: 84,
+  status: 'verified',
+  seasonConfirmations: 1,
+  passedTest: true,
+  passedTheory: true,
+  passedCoding: true,
+  lastVerifiedAt: new Date().toISOString(),
+  lastPracticedAt: new Date().toISOString()
+};
+const afterSeason = evaluateSkillWithForgetting(sampleSkill, SEED_SKILLS[0], 95);
+assert.equal(
+  afterSeason.effectiveStatus,
+  'needs_reverification',
+  'Через 95 днів скіл має перейти у статус needs_reverification'
+);
+console.log(
+  `✅ Тест 3 пройдено: через 95 днів статус змінився на "${afterSeason.effectiveStatus}", рівень із забуванням: ${afterSeason.effectiveMasteryScore}%`
+);
+
+// Тест 4: Розрахунок Match Score та побудова Roadmap
+const skillsMap = new Map(SEED_SKILLS.map((s) => [s.id, s]));
+const analysis = calculateVacancyMatchAndRoadmap(
+  SEED_VACANCIES[0],
+  [afterSeason],
+  skillsMap,
+  SEED_QUESTIONS
+);
+assert.ok(analysis.roadmapRecommendations.length > 0, 'Мають бути згенеровані рекомендації Roadmap');
+console.log(
+  `✅ Тест 4 пройдено: Match Score=${analysis.currentMatchScore}%, Projected=${analysis.projectedMatchScore}%`
+);
+
+// Тест 5: LLM/Семантичний парсер вакансії з непрямо сформульованими вимогами
+const trickyVacancyText = `
+Middle AI Engineer
+Шукаємо розробника для побудови семантичного пошуку по документах без галюцинацій та оптимізації повільних запитів у реляційних таблицях.
+`;
+const parsedVac = await parseVacancyWithLLM(trickyVacancyText, SEED_SKILLS, SEED_QUESTIONS);
+assert.ok(
+  parsedVac.requiredSkills.some((s) => s.skillId === 'rag_vector_db'),
+  'Парсер має розпізнати непряму вимогу до RAG та векторних БД'
+);
+assert.ok(
+  parsedVac.requiredSkills.some((s) => s.skillId === 'sql_postgres'),
+  'Парсер має розпізнати непряму вимогу до SQL оптимізації'
+);
+console.log(
+  `✅ Тест 5 пройдено: Парсер виділив ${parsedVac.requiredSkills.length} скілів та підібрав ${parsedVac.matchedQuestionIds.length} питань з БД`
+);
+
+// Тест 6: Перевірка відкритої відповіді за ключовими концептами
+const evalRes = await evaluateCandidateAnswer({
+  question: SEED_QUESTIONS[1],
+  userAnswer: 'У Node.js один потік Event Loop, тому важкі синхронні обчислення викликають блокування потоку. Для вирішення використовують Worker Threads або чергу задач.',
+  usedHint: false
+});
+assert.ok(evalRes.mentionedConcepts.length >= 2, 'Мають бути розпізнані згадані ключові концепти');
+console.log(
+  `✅ Тест 6 пройдено: Оцінка відповіді=${evalRes.scoreRatio}, знайдено концепти: ${evalRes.mentionedConcepts.join(', ')}`
+);
+
+console.log('🎉 Усі тести системи успішно пройдено!');
