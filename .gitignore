@@ -3,9 +3,13 @@ node_modules/
 dist/
 client/dist/
 
-# Конфігурація та змінні середовища
+# Усі непублічні файли, ключі та секрети (окрім шаблону .env.example)
 .env
-.env.local
+.env.*
+!.env.example
+private/
+secrets/
+*.secret.*
 
 # Системні файли та IDE
 .DS_Store
