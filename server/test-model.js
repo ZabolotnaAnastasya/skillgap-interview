@@ -9,6 +9,12 @@ import {
   parseVacancyWithLLM,
   evaluateCandidateAnswer
 } from './services/geminiService.js';
+import {
+  hashPassword,
+  verifyPassword,
+  signToken,
+  verifyToken
+} from './services/authService.js';
 import { SEED_SKILLS, SEED_VACANCIES, SEED_QUESTIONS } from './db/seedData.js';
 
 console.log('🧪 Запуск модульних тестів математичної моделі та LLM-парсера...');
@@ -107,5 +113,17 @@ assert.ok(evalRes.mentionedConcepts.length >= 2, 'Мають бути розпі
 console.log(
   `✅ Тест 6 пройдено: Оцінка відповіді=${evalRes.scoreRatio}, знайдено концепти: ${evalRes.mentionedConcepts.join(', ')}`
 );
+
+// Тест 7: Хешування паролів scrypt + підпис/перевірка JWT-токенів
+const hashed = hashPassword('MySecurePass123');
+assert.ok(hashed.startsWith('scrypt$'), 'Пароль має зберігатися у форматі scrypt$<salt>$<hash>');
+assert.equal(verifyPassword('MySecurePass123', hashed), true, 'Правильний пароль має пройти перевірку');
+assert.equal(verifyPassword('WrongPass', hashed), false, 'Невірний пароль має бути відхилений');
+
+const jwt = signToken({ userId: 'user_42', email: 'test@skyprep.io' });
+const decoded = verifyToken(jwt);
+assert.equal(decoded?.userId, 'user_42', 'JWT-токен має коректно декодувати userId');
+assert.equal(verifyToken(`${jwt}tampered`), null, 'Підроблений JWT-токен має бути відхилений');
+console.log('✅ Тест 7 пройдено: scrypt-хешування та HS256 JWT перевірка працюють коректно');
 
 console.log('🎉 Усі тести системи успішно пройдено!');

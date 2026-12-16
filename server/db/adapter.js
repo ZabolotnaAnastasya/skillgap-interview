@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
+import { config } from '../config/env.js';
+import { hashPassword } from '../services/authService.js';
 import {
   SEED_SKILLS,
   SEED_QUESTIONS,
@@ -15,19 +17,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const STORAGE_FILE = path.join(__dirname, 'runtime_storage.json');
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_KEY;
 export const supabaseClient =
-  supabaseUrl &&
-  supabaseKey &&
-  !supabaseUrl.includes('your-project-id') &&
-  !supabaseKey.includes('your_supabase')
-    ? createClient(supabaseUrl, supabaseKey)
+  config.supabaseUrl && config.supabaseKey
+    ? createClient(config.supabaseUrl, config.supabaseKey)
     : null;
 
 function createInitialState() {
+  const users = structuredClone(SEED_USERS).map((u) => ({
+    ...u,
+    passwordHash: u.passwordHash.startsWith('scrypt$')
+      ? u.passwordHash
+      : hashPassword(u.passwordHash)
+  }));
   return {
-    users: structuredClone(SEED_USERS),
+    users,
     skills: structuredClone(SEED_SKILLS),
     userSkills: structuredClone(SEED_USER_SKILLS),
     vacancies: structuredClone(SEED_VACANCIES),

@@ -8,17 +8,16 @@
  */
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { config } from '../config/env.js';
 
 function getGeminiModel() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+  if (!config.geminiApiKey) {
     return null;
   }
   try {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const modelName = process.env.GEMINI_MODEL || 'gemini-1.5-pro';
+    const genAI = new GoogleGenerativeAI(config.geminiApiKey);
     return genAI.getGenerativeModel({
-      model: modelName,
+      model: config.geminiModel,
       generationConfig: { responseMimeType: 'application/json' }
     });
   } catch {

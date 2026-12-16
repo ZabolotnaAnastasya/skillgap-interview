@@ -1,8 +1,8 @@
-import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { config } from './config/env.js';
 import {
   loadLocalDb,
   saveLocalDb,
@@ -24,17 +24,39 @@ import {
   extractSkillsFromBio,
   generateCandidateCV
 } from './services/geminiService.js';
+import {
+  hashPassword,
+  verifyPassword,
+  signToken,
+  requireAuth
+} from './services/authService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = config.port;
 
-app.use(cors());
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      if (
+        config.corsOrigins.includes('*') ||
+        config.corsOrigins.some((allowed) => origin.startsWith(allowed)) ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:')
+      ) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+    credentials: true
+  })
+);
 app.use(express.json({ limit: '2mb' }));
 
-// Поточна база даних у пам'яті (синхронізується з файлом та Supabase)
+// Поточна база даних у пам'яті (синхронізується з локальним сховищем та Supabase)
 let db = loadLocalDb();
 
 function getSkillsMap() {
@@ -42,8 +64,9 @@ function getSkillsMap() {
 }
 
 function getEvaluatedUserSkills(userId) {
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
-  const daysOffset = user?.simulatedDaysOffset || 0;
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return [];
+  const daysOffset = user.simulatedDaysOffset || 0;
   const skillsMap = getSkillsMap();
 
   return db.userSkills
@@ -51,8 +74,21 @@ function getEvaluatedUserSkills(userId) {
     .map((us) => evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset));
 }
 
-function buildBootstrapPayload(userId = 'user_demo_1', activeVacancyId = null) {
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
+function buildPublicCatalogPayload() {
+  return {
+    authenticated: false,
+    dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
+    geminiConfigured: Boolean(config.geminiApiKey),
+    skillsCatalog: db.skills,
+    vacancies: db.vacancies.filter((v) => !v.isCustom),
+    totalQuestionsCount: db.questions.length
+  };
+}
+
+function buildBootstrapPayload(userId, activeVacancyId = null) {
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return null;
+
   const skillsMap = getSkillsMap();
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
 
@@ -107,6 +143,7 @@ function buildBootstrapPayload(userId = 'user_demo_1', activeVacancyId = null) {
   });
 
   return {
+    authenticated: true,
     user: {
       id: user.id,
       name: user.name,
@@ -118,9 +155,7 @@ function buildBootstrapPayload(userId = 'user_demo_1', activeVacancyId = null) {
       simulatedDaysOffset: user.simulatedDaysOffset || 0
     },
     dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
-    geminiConfigured: Boolean(
-      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here'
-    ),
+    geminiConfigured: Boolean(config.geminiApiKey),
     skillsCatalog: db.skills,
     userSkills: evaluatedSkills,
     vacancies: vacanciesWithMatch,
@@ -133,54 +168,93 @@ function buildBootstrapPayload(userId = 'user_demo_1', activeVacancyId = null) {
   };
 }
 
-// 1. Отримання всього стану системи
-app.get('/api/bootstrap', (req, res) => {
-  const { userId, vacancyId } = req.query;
-  res.json(buildBootstrapPayload(userId || 'user_demo_1', vacancyId || null));
+// ============================================================================
+// ПУБЛІЧНІ ЕНДПОІНТИ (доступні гостям без входу)
+// ============================================================================
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
+    geminiConfigured: Boolean(config.geminiApiKey)
+  });
 });
 
-// 2. Авторизація та Реєстрація
+// Публічний каталог вакансій для неавторизованих відвідувачів
+app.get('/api/public/catalog', (_req, res) => {
+  res.json(buildPublicCatalogPayload());
+});
+
+// Вхід за email та паролем (видає підписаний JWT-токен)
 app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body;
-  const user = db.users.find(
-    (u) => u.email.toLowerCase() === String(email || '').trim().toLowerCase()
-  );
-  if (!user) {
-    return res.status(404).json({ error: 'Користувача з таким email не знайдено. Зареєструйтесь або увійдіть у демо-профіль.' });
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+
+  if (!normalizedEmail || !password) {
+    return res.status(400).json({ error: 'Введіть email та пароль.' });
   }
-  if (password && user.passwordHash && user.passwordHash !== password) {
-    return res.status(401).json({ error: 'Невірний пароль (для демо-профілю: demo123)' });
+
+  const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  if (!user || !verifyPassword(password, user.passwordHash)) {
+    return res.status(401).json({
+      error: 'Невірний email або пароль.'
+    });
   }
-  res.json(buildBootstrapPayload(user.id));
+
+  const token = signToken({ userId: user.id, email: user.email });
+  const payload = buildBootstrapPayload(user.id);
+  res.json({ token, ...payload });
 });
 
+// Швидкий демо-вхід (для тестування та демонстрації системи)
+app.post('/api/auth/demo', (_req, res) => {
+  const demoUser = db.users.find((u) => u.id === 'user_demo_1') || db.users[0];
+  if (!demoUser) {
+    return res.status(404).json({ error: 'Демо-профіль не знайдено.' });
+  }
+  const token = signToken({ userId: demoUser.id, email: demoUser.email });
+  const payload = buildBootstrapPayload(demoUser.id);
+  res.json({ token, ...payload });
+});
+
+// Реєстрація нового користувача з хешуванням пароля (scrypt)
 app.post('/api/auth/register', (req, res) => {
   const { name, email, password, targetRole, seniority, englishLevel, bio } = req.body;
-  if (!name || !email) {
-    return res.status(400).json({ error: 'Вкажіть ім’я та email' });
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (cleanName.length < 2) {
+    return res.status(400).json({ error: 'Вкажіть ім’я (мінімум 2 символи).' });
   }
-  const existing = db.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Вкажіть коректний email.' });
+  }
+  if (!password || String(password).length < 6) {
+    return res.status(400).json({ error: 'Пароль має містити щонайменше 6 символів.' });
+  }
+
+  const existing = db.users.find((u) => u.email.toLowerCase() === cleanEmail);
   if (existing) {
-    return res.status(400).json({ error: 'Користувач із цим email вже зареєстрований' });
+    return res.status(409).json({ error: 'Користувач із таким email вже зареєстрований.' });
   }
 
   const newUser = {
     id: `user_${Date.now()}`,
-    name: name.trim(),
-    email: email.trim(),
-    passwordHash: password || 'demo123',
+    name: cleanName,
+    email: cleanEmail,
+    passwordHash: hashPassword(password),
     targetRole: targetRole || 'Backend Developer',
     seniority: seniority || 'Junior',
     englishLevel: englishLevel || 'B1/B2',
-    bio: bio || '',
+    bio: String(bio || '').trim(),
     simulatedDaysOffset: 0,
     createdAt: new Date().toISOString()
   };
 
   db.users.push(newUser);
 
-  // Автоматично витягуємо початкові скіли з опису досвіду (якщо заповнено) або додаємо базові для треку
-  const extracted = extractSkillsFromBio(`${targetRole} ${bio || ''}`, db.skills);
+  // Автоматично витягуємо стартові скіли з опису досвіду або додаємо базові для напрямку
+  const extracted = extractSkillsFromBio(`${newUser.targetRole} ${newUser.bio}`, db.skills);
   const initialSkills = extracted.length > 0 ? extracted : db.skills.slice(0, 4);
 
   for (const sk of initialSkills) {
@@ -201,19 +275,33 @@ app.post('/api/auth/register', (req, res) => {
   }
 
   saveLocalDb(db);
-  res.json(buildBootstrapPayload(newUser.id));
+  const token = signToken({ userId: newUser.id, email: newUser.email });
+  res.status(201).json({ token, ...buildBootstrapPayload(newUser.id) });
 });
 
-// 3. Оновлення профілю користувача + витягнення скілів із тексту резюме/біо
-app.put('/api/profile', (req, res) => {
-  const { userId = 'user_demo_1', name, targetRole, seniority, englishLevel, bio, extractFromBio } = req.body;
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
+// ============================================================================
+// ЗАХИЩЕНІ ЕНДПОІНТИ (вимагають валідний JWT-токен у Authorization: Bearer)
+// ============================================================================
 
-  if (name) user.name = name;
+app.get('/api/bootstrap', requireAuth, (req, res) => {
+  const { vacancyId } = req.query;
+  const payload = buildBootstrapPayload(req.authUser.userId, vacancyId || null);
+  if (!payload) {
+    return res.status(401).json({ error: 'Сесія недійсна. Увійдіть повторно.' });
+  }
+  res.json(payload);
+});
+
+app.put('/api/profile', requireAuth, (req, res) => {
+  const { name, targetRole, seniority, englishLevel, bio, extractFromBio } = req.body;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  if (name) user.name = String(name).trim();
   if (targetRole) user.targetRole = targetRole;
   if (seniority) user.seniority = seniority;
   if (englishLevel) user.englishLevel = englishLevel;
-  if (bio !== undefined) user.bio = bio;
+  if (bio !== undefined) user.bio = String(bio);
 
   const newlyExtractedSkills = [];
   if (extractFromBio && bio) {
@@ -246,17 +334,17 @@ app.put('/api/profile', (req, res) => {
     ...buildBootstrapPayload(user.id),
     extractedSkillsMessage:
       newlyExtractedSkills.length > 0
-        ? `З вашого опису автоматично додано скіли у статус «Заявлено»: ${newlyExtractedSkills.join(', ')}`
+        ? `З вашого опису додано скіли у статус «Заявлено»: ${newlyExtractedSkills.join(', ')}`
         : null
   });
 });
 
-// 4. Ручне додавання (заявлення) скіла у профіль або видалення
-app.post('/api/skills/claim', async (req, res) => {
-  const { userId = 'user_demo_1', skillId, initialEstimate = 45 } = req.body;
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
-  const existing = db.userSkills.find((us) => us.userId === user.id && us.skillId === skillId);
+app.post('/api/skills/claim', requireAuth, async (req, res) => {
+  const { skillId, initialEstimate = 45 } = req.body;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
+  const existing = db.userSkills.find((us) => us.userId === user.id && us.skillId === skillId);
   if (!existing) {
     const newSkill = {
       id: `us_${Date.now()}_${skillId}`,
@@ -280,18 +368,18 @@ app.post('/api/skills/claim', async (req, res) => {
   res.json(buildBootstrapPayload(user.id));
 });
 
-// 5. Демо-симуляція плину часу (крива забування Еббінгауза + сезонне підтвердження раз на 90 днів)
-app.post('/api/time-simulation', (req, res) => {
-  const { userId = 'user_demo_1', daysOffset = 0, vacancyId = null } = req.body;
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
+app.post('/api/time-simulation', requireAuth, (req, res) => {
+  const { daysOffset = 0, vacancyId = null } = req.body;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
   user.simulatedDaysOffset = Math.max(0, Number(daysOffset) || 0);
   saveLocalDb(db);
   res.json(buildBootstrapPayload(user.id, vacancyId));
 });
 
-// 6. Парсер чужої вакансії через LLM у строгий JSON
-app.post('/api/vacancies/parse', async (req, res) => {
-  const { userId = 'user_demo_1', rawText } = req.body;
+app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
+  const { rawText } = req.body;
   if (!rawText || String(rawText).trim().length < 15) {
     return res.status(400).json({ error: 'Вставте текст вакансії (щонайменше кілька речень).' });
   }
@@ -301,17 +389,15 @@ app.post('/api/vacancies/parse', async (req, res) => {
   await syncVacancyToSupabase(parsedVacancy);
   saveLocalDb(db);
 
-  const payload = buildBootstrapPayload(userId, parsedVacancy.id);
+  const payload = buildBootstrapPayload(req.authUser.userId, parsedVacancy.id);
   res.json({
     ...payload,
     parsedVacancyJson: parsedVacancy
   });
 });
 
-// 7. Перевірка відповіді в адаптивному тренажері співбесіди та рух флажка успішності
-app.post('/api/interview/answer', async (req, res) => {
+app.post('/api/interview/answer', requireAuth, async (req, res) => {
   const {
-    userId = 'user_demo_1',
     questionId,
     selectedOption,
     textAnswer,
@@ -320,13 +406,14 @@ app.post('/api/interview/answer', async (req, res) => {
     vacancyId = null
   } = req.body;
 
-  const user = db.users.find((u) => u.id === userId) || db.users[0];
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
   const question = db.questions.find((q) => q.id === questionId);
   if (!question) {
     return res.status(404).json({ error: 'Питання не знайдено в БД' });
   }
 
-  // Знаходимо або створюємо запис скіла користувача
   let userSkill = db.userSkills.find(
     (us) => us.userId === user.id && us.skillId === question.skillId
   );
@@ -375,7 +462,6 @@ app.post('/api/interview/answer', async (req, res) => {
     });
   }
 
-  // Розрахунок руху флажка за математичною моделлю
   const flagMove = computeFlagMovement({
     currentMastery: evaluatedBefore.effectiveMasteryScore,
     scoreRatio: evaluationResult.scoreRatio,
@@ -392,14 +478,12 @@ app.post('/api/interview/answer', async (req, res) => {
   userSkill.masteryScore = flagMove.newMastery;
   userSkill.lastPracticedAt = simulatedNowIso;
 
-  // Оновлення пройдених етапів верифікації
   const passedThisStep = evaluationResult.scoreRatio >= 0.65;
   if (passedThisStep) {
     if (question.type === 'test' || question.type === 'english_test') userSkill.passedTest = true;
     if (question.type === 'theory') userSkill.passedTheory = true;
     if (question.type === 'coding') userSkill.passedCoding = true;
 
-    // Видаляємо підтему зі списку прогалин, якщо на неї дано успішну відповідь
     userSkill.knowledgeGaps = (userSkill.knowledgeGaps || []).filter(
       (g) => g !== question.subtopic
     );
@@ -409,7 +493,6 @@ app.post('/api/interview/answer', async (req, res) => {
     userSkill.knowledgeGaps = [...gaps];
   }
 
-  // Логіка затвердження скіла або сезонного підтвердження
   if (mode === 'seasonal_reverify' && passedThisStep && userSkill.masteryScore >= APPROVAL_THRESHOLD) {
     userSkill.status = 'verified';
     userSkill.seasonConfirmations = (userSkill.seasonConfirmations || 0) + 1;
@@ -418,7 +501,10 @@ app.post('/api/interview/answer', async (req, res) => {
     userSkill.masteryScore >= APPROVAL_THRESHOLD &&
     userSkill.passedTest &&
     (userSkill.passedTheory || question.skillId === 'it_english' || question.skillId === 'css_layout') &&
-    (userSkill.passedCoding || question.skillId === 'it_english' || question.skillId === 'css_layout' || question.skillId === 'stats_probability')
+    (userSkill.passedCoding ||
+      question.skillId === 'it_english' ||
+      question.skillId === 'css_layout' ||
+      question.skillId === 'stats_probability')
   ) {
     if (userSkill.status !== 'verified') {
       userSkill.seasonConfirmations = Math.max(1, userSkill.seasonConfirmations || 0);
@@ -427,10 +513,8 @@ app.post('/api/interview/answer', async (req, res) => {
     userSkill.lastVerifiedAt = simulatedNowIso;
   }
 
-  // Адаптивний підбір рекомендованої складності наступного питання
   const nextRecommendedDifficulty = selectAdaptiveDifficulty(userSkill.masteryScore);
 
-  // Оновлюємо агрегацію поточного тижня (Тиждень 4 — стейдж із літачком)
   const currentWeek = (db.weeklyHistory || []).find((w) => w.isCurrentStage);
   if (currentWeek) {
     currentWeek.completedTasks = (currentWeek.completedTasks || 0) + 1;
@@ -443,6 +527,17 @@ app.post('/api/interview/answer', async (req, res) => {
       ...(currentWeek.skillsImproved || []).filter((t) => !t.startsWith(skillTitle))
     ].slice(0, 4);
   }
+
+  db.interviewSessions.push({
+    id: `sess_${Date.now()}`,
+    userId: user.id,
+    vacancyId: vacancyId || null,
+    mode,
+    score: Math.round(evaluationResult.scoreRatio * 100),
+    questionId: question.id,
+    skillId: question.skillId,
+    createdAt: simulatedNowIso
+  });
 
   await syncUserSkillToSupabase(userSkill);
   saveLocalDb(db);
@@ -464,10 +559,11 @@ app.post('/api/interview/answer', async (req, res) => {
   });
 });
 
-// 8. Скидання демо-даних до початкового стану
-app.post('/api/reset-demo', (req, res) => {
+app.post('/api/reset-demo', requireAuth, (_req, res) => {
   db = resetLocalDb();
-  res.json(buildBootstrapPayload('user_demo_1'));
+  const demoUser = db.users.find((u) => u.id === 'user_demo_1') || db.users[0];
+  const token = signToken({ userId: demoUser.id, email: demoUser.email });
+  res.json({ token, ...buildBootstrapPayload(demoUser.id) });
 });
 
 // Статичні файли збірки фронтенду (для production запуску npm start)
@@ -476,10 +572,10 @@ app.use(express.static(distPath));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();
   res.sendFile(path.join(distPath, 'index.html'), (err) => {
-    if (err) res.status(200).send('API Server is running. Run npm run dev for frontend.');
+    if (err) res.status(200).send('SkyPrep API Server is running.');
   });
 });
 
 app.listen(PORT, () => {
-  console.log(`🚀 Сервер адаптивного тренування запущено: http://localhost:${PORT}`);
+  console.log(`🚀 Сервер SkyPrep запущено: http://localhost:${PORT}`);
 });
