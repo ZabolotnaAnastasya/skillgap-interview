@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import { apiFetch } from '../services/api.js';
 
 const TRICKY_VACANCY_SAMPLES = [
   {
@@ -55,23 +56,16 @@ export default function VacanciesParserPage({
     setParseError(null);
 
     try {
-      const res = await fetch('/api/vacancies/parse', {
+      const data = await apiFetch('/api/vacancies/parse', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: user.id,
           rawText: rawVacancyText
         })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setParseError(data.error || 'Помилка парсингу вакансії');
-      } else {
-        setParsedJsonResult(data.parsedVacancyJson);
-        onRefresh(data);
-      }
+      setParsedJsonResult(data.parsedVacancyJson);
+      onRefresh(data);
     } catch (err) {
-      setParseError('Помилка з’єднання: ' + err.message);
+      setParseError(err.message || 'Помилка парсингу вакансії');
     } finally {
       setIsParsing(false);
     }

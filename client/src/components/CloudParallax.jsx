@@ -24,10 +24,14 @@ export default function CloudParallax({ theme = 'light' }) {
   const [starsUrl, setStarsUrl] = useState(null);
   const [mouseOffset, setMouseOffset] = useState({ x: 0, y: 0 });
 
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const cloudSrc = `${baseUrl}assets/cloud.png`;
+  const starsSrc = `${baseUrl}assets/stars-overlay.jpg`;
+
   useEffect(() => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.src = '/assets/stars-overlay.jpg';
+    img.src = starsSrc;
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
@@ -102,7 +106,7 @@ export default function CloudParallax({ theme = 'light' }) {
         }}
       >
         {CLOUD_ITEMS.map((cls) => (
-          <img key={cls} src="/assets/cloud.png" alt="" className={`floating-cloud ${cls}`} />
+          <img key={cls} src={cloudSrc} alt="" className={`floating-cloud ${cls}`} />
         ))}
       </div>
     </div>

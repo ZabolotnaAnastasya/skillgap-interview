@@ -1,14 +1,52 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom';
+import {
+  HashRouter,
+  Routes,
+  Route,
+  NavLink,
+  Navigate,
+  useLocation,
+  useNavigate
+} from 'react-router-dom';
 import CloudParallax from './components/CloudParallax.jsx';
 import DashboardProfilePage from './pages/DashboardProfilePage.jsx';
 import VacanciesParserPage from './pages/VacanciesParserPage.jsx';
 import InterviewTrainerPage from './pages/InterviewTrainerPage.jsx';
 import RoadmapPage from './pages/RoadmapPage.jsx';
 import CvAndReportsPage from './pages/CvAndReportsPage.jsx';
+import GuestVacanciesPage from './pages/GuestVacanciesPage.jsx';
+import AuthPage from './pages/AuthPage.jsx';
+import {
+  apiFetch,
+  getStoredToken,
+  setStoredToken,
+  clearStoredToken,
+  PUBLIC_FALLBACK_VACANCIES
+} from './services/api.js';
 
-export default function App() {
+function ProtectedRoute({ isAuthenticated, reason, children }) {
+  const location = useLocation();
+  if (!isAuthenticated) {
+    return (
+      <Navigate
+        to="/auth"
+        replace
+        state={{
+          from: location.pathname,
+          reason:
+            reason || 'Увійдіть або зареєструйтеся, щоб отримати доступ до цього розділу.'
+        }}
+      />
+    );
+  }
+  return children;
+}
+
+function AppContent() {
+  const navigate = useNavigate();
   const [appData, setAppData] = useState(null);
+  const [publicVacancies, setPublicVacancies] = useState(PUBLIC_FALLBACK_VACANCIES);
+  const [backendConnected, setBackendConnected] = useState(true);
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState(() => localStorage.getItem('skyprep_theme') || 'light');
   const [sessionConfig, setSessionConfig] = useState({
@@ -16,49 +54,106 @@ export default function App() {
     skillId: 'ALL'
   });
 
+  const isAuthenticated = Boolean(appData?.authenticated && appData?.user);
+
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
     localStorage.setItem('skyprep_theme', next);
   };
 
-  const fetchBootstrap = async (vacancyId = null) => {
+  const loadPublicCatalog = async () => {
     try {
-      const query = vacancyId ? `?vacancyId=${encodeURIComponent(vacancyId)}` : '';
-      const res = await fetch(`/api/bootstrap${query}`);
-      const data = await res.json();
-      setAppData(data);
-    } catch (err) {
-      console.error('Failed to load bootstrap state:', err);
-    } finally {
-      setLoading(false);
+      const data = await apiFetch('/api/public/catalog');
+      if (Array.isArray(data?.vacancies) && data.vacancies.length > 0) {
+        setPublicVacancies(data.vacancies);
+      }
+      setBackendConnected(true);
+    } catch {
+      setPublicVacancies(PUBLIC_FALLBACK_VACANCIES);
+      setBackendConnected(false);
     }
   };
 
+  const fetchAuthenticatedBootstrap = async (vacancyId = null) => {
+    const query = vacancyId ? `?vacancyId=${encodeURIComponent(vacancyId)}` : '';
+    const data = await apiFetch(`/api/bootstrap${query}`);
+    setAppData(data);
+    setBackendConnected(true);
+    return data;
+  };
+
   useEffect(() => {
-    fetchBootstrap();
+    const init = async () => {
+      const token = getStoredToken();
+      if (token) {
+        try {
+          await fetchAuthenticatedBootstrap();
+          setLoading(false);
+          return;
+        } catch (err) {
+          if (err.status === 401) {
+            clearStoredToken();
+          }
+        }
+      }
+      await loadPublicCatalog();
+      setLoading(false);
+    };
+    init();
   }, []);
 
+  const handleAuthSuccess = async (authResponse, targetVacancyId = null) => {
+    if (authResponse?.token) {
+      setStoredToken(authResponse.token);
+    }
+    setAppData(authResponse);
+    setBackendConnected(true);
+
+    if (targetVacancyId) {
+      setSessionConfig({ mode: 'full_interview', skillId: 'ALL' });
+      try {
+        await fetchAuthenticatedBootstrap(targetVacancyId);
+      } catch {
+        // залишаємо вже завантажений стан
+      }
+    }
+  };
+
+  const handleLogout = async () => {
+    clearStoredToken();
+    setAppData(null);
+    setSessionConfig({ mode: 'full_interview', skillId: 'ALL' });
+    await loadPublicCatalog();
+    navigate('/');
+  };
+
   const handleTimeSimulation = async (daysOffset) => {
-    if (!appData?.user) return;
-    const res = await fetch('/api/time-simulation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId: appData.user.id,
-        daysOffset,
-        vacancyId: appData.activeVacancyId
-      })
-    });
-    const data = await res.json();
-    setAppData(data);
+    if (!isAuthenticated) return;
+    try {
+      const data = await apiFetch('/api/time-simulation', {
+        method: 'POST',
+        body: JSON.stringify({
+          daysOffset,
+          vacancyId: appData.activeVacancyId
+        })
+      });
+      setAppData(data);
+    } catch (err) {
+      if (err.status === 401) handleLogout();
+    }
   };
 
   const handleSelectVacancy = async (vacancyId) => {
-    await fetchBootstrap(vacancyId);
+    if (!isAuthenticated) return;
+    try {
+      await fetchAuthenticatedBootstrap(vacancyId);
+    } catch (err) {
+      if (err.status === 401) handleLogout();
+    }
   };
 
-  if (loading || !appData) {
+  if (loading) {
     return (
       <div className={`app-shell ${theme === 'dark' ? 'theme-dark' : ''}`}>
         <CloudParallax theme={theme} />
@@ -71,104 +166,157 @@ export default function App() {
     );
   }
 
-  const currentOffset = appData.user?.simulatedDaysOffset || 0;
+  const currentOffset = appData?.user?.simulatedDaysOffset || 0;
 
   return (
-    <BrowserRouter>
-      <div className={`app-shell ${theme === 'dark' ? 'theme-dark' : ''}`}>
-        <CloudParallax theme={theme} />
+    <div className={`app-shell ${theme === 'dark' ? 'theme-dark' : ''}`}>
+      <CloudParallax theme={theme} />
 
-        <header className="top-navbar">
-          <NavLink to="/" className="brand-logo">
-            <span className="brand-icon">{theme === 'dark' ? '🌙' : '☁️'}</span>
-            <div>
-              <div>SkyPrep</div>
-              <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--sky-600)' }}>
-                Тренажер співбесід
-              </div>
+      <header className="top-navbar">
+        <NavLink to="/" className="brand-logo">
+          <span className="brand-icon">{theme === 'dark' ? '🌙' : '☁️'}</span>
+          <div>
+            <div>SkyPrep</div>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--sky-600)' }}>
+              Тренажер співбесід
             </div>
-          </NavLink>
+          </div>
+        </NavLink>
 
-          <nav className="nav-links">
+        <nav className="nav-links">
+          {isAuthenticated && (
             <NavLink
-              to="/"
-              end
+              to="/profile"
               className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
             >
               🚩 Профіль
             </NavLink>
-            <NavLink
-              to="/vacancies"
-              className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
-            >
-              💼 Вакансії
-            </NavLink>
-            <NavLink
-              to="/interview"
-              className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
-            >
-              🎯 Співбесіда
-            </NavLink>
-            <NavLink
-              to="/roadmap"
-              className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
-            >
-              ✈️ Roadmap
-            </NavLink>
-            <NavLink
-              to="/cv-builder"
-              className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
-            >
-              📄 CV & Звіти
-            </NavLink>
-          </nav>
+          )}
+          <NavLink
+            to="/vacancies"
+            className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
+          >
+            💼 Вакансії
+          </NavLink>
+          <NavLink
+            to="/interview"
+            className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
+          >
+            🎯 Співбесіда
+          </NavLink>
+          <NavLink
+            to="/roadmap"
+            className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
+          >
+            ✈️ Roadmap
+          </NavLink>
+          <NavLink
+            to="/cv-builder"
+            className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
+          >
+            📄 CV & Звіти
+          </NavLink>
+        </nav>
 
-          <div className="navbar-controls">
-            {/* Перемикач теми: Денне небо (хмари) / Нічне небо (золоті зорі під рухомими хмарами) */}
-            <button
-              type="button"
-              className="theme-toggle-btn"
-              onClick={toggleTheme}
-              title="Перемкнути денне / нічне зоряне небо"
-            >
-              {theme === 'dark' ? '☀️ День' : '🌙 Ніч (Зорі)'}
-            </button>
+        <div className="navbar-controls">
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={toggleTheme}
+            title="Перемкнути денне / нічне зоряне небо"
+          >
+            {theme === 'dark' ? '☀️ День' : '🌙 Ніч (Зорі)'}
+          </button>
 
-            <div className="time-sim-bar" title="Перевірка забування та сезонного тесту">
-              <span style={{ fontWeight: 700, color: 'var(--heading-color)' }}>⏳</span>
-              {[
-                { days: 0, label: 'Зараз' },
-                { days: 30, label: '+30д' },
-                { days: 95, label: '+Сезон' }
-              ].map((btn) => (
-                <button
-                  key={btn.days}
-                  type="button"
-                  className={`time-sim-btn ${currentOffset === btn.days ? 'active' : ''}`}
-                  onClick={() => handleTimeSimulation(btn.days)}
-                >
-                  {btn.label}
-                </button>
-              ))}
+          {isAuthenticated ? (
+            <>
+              <div className="time-sim-bar" title="Перевірка забування та сезонного тесту">
+                <span style={{ fontWeight: 700, color: 'var(--heading-color)' }}>⏳</span>
+                {[
+                  { days: 0, label: 'Зараз' },
+                  { days: 30, label: '+30д' },
+                  { days: 95, label: '+Сезон' }
+                ].map((btn) => (
+                  <button
+                    key={btn.days}
+                    type="button"
+                    className={`time-sim-btn ${currentOffset === btn.days ? 'active' : ''}`}
+                    onClick={() => handleTimeSimulation(btn.days)}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                onClick={handleLogout}
+                title={`Вийти з акаунта (${appData.user.email})`}
+              >
+                🚪 Вийти ({appData.user.name.split(' ')[0]})
+              </button>
+            </>
+          ) : (
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+                onClick={() => navigate('/auth', { state: { initialMode: 'login' } })}
+              >
+                🔑 Увійти
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+                onClick={() => navigate('/auth', { state: { initialMode: 'register' } })}
+              >
+                Реєстрація
+              </button>
             </div>
-          </div>
-        </header>
+          )}
+        </div>
+      </header>
 
-        <main className="main-container">
-          <Routes>
-            <Route
-              path="/"
-              element={
+      <main className="main-container">
+        <Routes>
+          {/* Головна: гостям показує публічний каталог вакансій, авторизованим — профіль і скіли */}
+          <Route
+            path="/"
+            element={
+              isAuthenticated ? (
                 <DashboardProfilePage
                   appData={appData}
                   onRefresh={setAppData}
                   onStartSkillSession={(cfg) => setSessionConfig(cfg)}
                 />
-              }
-            />
-            <Route
-              path="/vacancies"
-              element={
+              ) : (
+                <GuestVacanciesPage
+                  publicVacancies={publicVacancies}
+                  backendConnected={backendConnected}
+                />
+              )
+            }
+          />
+
+          <Route
+            path="/auth"
+            element={
+              isAuthenticated ? (
+                <Navigate to="/profile" replace />
+              ) : (
+                <AuthPage onAuthSuccess={handleAuthSuccess} />
+              )
+            }
+          />
+
+          <Route
+            path="/vacancies"
+            element={
+              isAuthenticated ? (
                 <VacanciesParserPage
                   appData={appData}
                   onRefresh={setAppData}
@@ -178,33 +326,87 @@ export default function App() {
                     setSessionConfig({ mode: 'full_interview', skillId: 'ALL' });
                   }}
                 />
-              }
-            />
-            <Route
-              path="/interview"
-              element={
+              ) : (
+                <GuestVacanciesPage
+                  publicVacancies={publicVacancies}
+                  backendConnected={backendConnected}
+                />
+              )
+            }
+          />
+
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute
+                isAuthenticated={isAuthenticated}
+                reason="Увійдіть або зареєструйтеся, щоб переглядати свій профіль та матрицю скілів."
+              >
+                <DashboardProfilePage
+                  appData={appData}
+                  onRefresh={setAppData}
+                  onStartSkillSession={(cfg) => setSessionConfig(cfg)}
+                />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/interview"
+            element={
+              <ProtectedRoute
+                isAuthenticated={isAuthenticated}
+                reason="Увійдіть або зареєструйтеся, щоб проходити адаптивну технічну співбесіду та рухати флажки скілів."
+              >
                 <InterviewTrainerPage
                   appData={appData}
                   sessionConfig={sessionConfig}
                   onUpdateSessionConfig={setSessionConfig}
                   onRefresh={setAppData}
                 />
-              }
-            />
-            <Route
-              path="/roadmap"
-              element={
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/roadmap"
+            element={
+              <ProtectedRoute
+                isAuthenticated={isAuthenticated}
+                reason="Увійдіть або зареєструйтеся, щоб побачити свою криву розвитку та персональний Roadmap."
+              >
                 <RoadmapPage
                   appData={appData}
                   onSelectVacancy={handleSelectVacancy}
                   onStartSkillSession={(cfg) => setSessionConfig(cfg)}
                 />
-              }
-            />
-            <Route path="/cv-builder" element={<CvAndReportsPage appData={appData} />} />
-          </Routes>
-        </main>
-      </div>
-    </BrowserRouter>
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/cv-builder"
+            element={
+              <ProtectedRoute
+                isAuthenticated={isAuthenticated}
+                reason="Увійдіть або зареєструйтеся, щоб згенерувати CV та звіт підтверджених скілів."
+              >
+                <CvAndReportsPage appData={appData} />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <HashRouter>
+      <AppContent />
+    </HashRouter>
   );
 }

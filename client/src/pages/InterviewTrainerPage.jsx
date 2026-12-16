@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import { apiFetch } from '../services/api.js';
 
 export default function InterviewTrainerPage({
   appData,
@@ -72,11 +73,9 @@ export default function InterviewTrainerPage({
     setIsSubmitting(true);
 
     try {
-      const res = await fetch('/api/interview/answer', {
+      const data = await apiFetch('/api/interview/answer', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: user.id,
           questionId: currentQuestion.id,
           selectedOption,
           textAnswer,
@@ -85,11 +84,10 @@ export default function InterviewTrainerPage({
           vacancyId: activeVacancy?.id
         })
       });
-      const data = await res.json();
-      if (res.ok) {
-        onRefresh(data);
-        setOutcome(data.lastAnswerOutcome);
-      }
+      onRefresh(data);
+      setOutcome(data.lastAnswerOutcome);
+    } catch (err) {
+      console.error('Answer submission failed:', err);
     } finally {
       setIsSubmitting(false);
     }
