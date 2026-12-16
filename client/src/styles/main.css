@@ -126,8 +126,8 @@ body {
 
 .stars-wave-img {
   position: absolute;
-  width: 78%;
-  max-width: 1180px;
+  width: 76%;
+  max-width: 1150px;
   height: auto;
   object-fit: contain;
   filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.45));
@@ -137,99 +137,161 @@ body {
 .stars-wave-top {
   top: 2%;
   right: -2%;
-  opacity: 0.95;
+  opacity: 0.92;
 }
 
 .stars-wave-bottom {
-  bottom: 14%;
+  bottom: 8%;
   left: -4%;
-  opacity: 0.82;
+  opacity: 0.85;
   transform: scaleX(-1) rotate(-6deg);
 }
 
 @keyframes twinkleStars {
   0% {
-    opacity: 0.78;
+    opacity: 0.75;
     filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.35));
   }
   100% {
-    opacity: 1;
+    opacity: 0.98;
     filter: drop-shadow(0 0 16px rgba(253, 224, 71, 0.65));
   }
 }
 
-/* Шар 2: Рухомі хмари (z-index: 2 — ПОВЕРХ зірок!) */
+/* Шар 2: Рухомі хмари (z-index: 10 — СТРОГО ПОВЕРХ зірок!) */
 .clouds-over-stars-layer {
   position: absolute;
-  inset: 0;
-  z-index: 2;
+  inset: -4%;
+  z-index: 10;
   pointer-events: none;
+  transition: transform 0.15s ease-out;
 }
 
-.cloud-canvas-track {
+.floating-cloud {
   position: absolute;
-  left: 0;
-  width: 200%;
-  display: flex;
-  will-change: transform;
-}
-
-.cloud-layer-back {
-  top: 3%;
-  opacity: 0.85;
-  animation: moveCloudsLeft 46s linear infinite;
-}
-
-.cloud-layer-mid {
-  top: 26%;
-  opacity: 0.92;
-  animation: moveCloudsRight 34s linear infinite;
-}
-
-.cloud-layer-front {
-  bottom: -4%;
-  opacity: 0.96;
-  animation: moveCloudsLeft 26s linear infinite;
-}
-
-/* У нічній темі хмари напівпрозорі та підсвічені місячним сяйвом, щоб крізь них просвічували зорі */
-.night-sky .cloud-layer-back {
-  opacity: 0.36;
-  filter: brightness(0.75) hue-rotate(195deg);
-}
-
-.night-sky .cloud-layer-mid {
-  opacity: 0.46;
-  filter: brightness(0.82) hue-rotate(195deg);
-}
-
-.night-sky .cloud-layer-front {
-  opacity: 0.54;
-  filter: brightness(0.85);
-}
-
-.cloud-strip-img {
-  width: 50%;
-  height: 310px;
-  object-fit: cover;
+  height: auto;
+  object-fit: contain;
   user-select: none;
+  will-change: transform;
+  opacity: 0.96;
+  filter: drop-shadow(0 12px 28px rgba(3, 105, 161, 0.2));
 }
 
-@keyframes moveCloudsLeft {
+.cloud-item-1 {
+  top: -2%;
+  width: 680px;
+  animation: glideAcrossSky 46s linear infinite;
+  animation-delay: -4s;
+}
+
+.cloud-item-2 {
+  top: 6%;
+  width: 820px;
+  animation: glideAcrossSky 54s linear infinite;
+  animation-delay: -28s;
+}
+
+.cloud-item-3 {
+  top: 14%;
+  width: 560px;
+  animation: glideAcrossSkyReverse 42s linear infinite;
+  animation-delay: -12s;
+}
+
+.cloud-item-4 {
+  top: 22%;
+  width: 740px;
+  animation: glideAcrossSkyReverse 50s linear infinite;
+  animation-delay: -35s;
+}
+
+.cloud-item-5 {
+  top: 32%;
+  width: 620px;
+  animation: glideAcrossSky 38s linear infinite;
+  animation-delay: -19s;
+}
+
+.cloud-item-6 {
+  top: 40%;
+  width: 860px;
+  animation: glideAcrossSky 58s linear infinite;
+  animation-delay: -44s;
+}
+
+.cloud-item-7 {
+  top: 50%;
+  width: 520px;
+  animation: glideAcrossSkyReverse 40s linear infinite;
+  animation-delay: -8s;
+}
+
+.cloud-item-8 {
+  top: 58%;
+  width: 760px;
+  animation: glideAcrossSky 48s linear infinite;
+  animation-delay: -24s;
+}
+
+.cloud-item-9 {
+  bottom: 14%;
+  width: 640px;
+  animation: glideAcrossSkyReverse 44s linear infinite;
+  animation-delay: -31s;
+}
+
+.cloud-item-10 {
+  bottom: 4%;
+  width: 900px;
+  animation: glideAcrossSky 52s linear infinite;
+  animation-delay: -15s;
+}
+
+.cloud-item-11 {
+  bottom: -4%;
+  width: 780px;
+  animation: glideAcrossSky 45s linear infinite;
+  animation-delay: -39s;
+}
+
+.cloud-item-12 {
+  top: 18%;
+  width: 480px;
+  animation: glideAcrossSky 36s linear infinite;
+  animation-delay: -2s;
+}
+
+/* У нічній темі хмари щільні (opacity: 0.95), тому вони повністю перекривають зорі позаду себе */
+.night-sky .floating-cloud {
+  opacity: 0.95;
+  filter: brightness(0.76) contrast(1.08) drop-shadow(0 12px 28px rgba(2, 6, 23, 0.7));
+}
+
+@keyframes glideAcrossSky {
   0% {
-    transform: translate3d(0%, 0, 0);
+    left: -55%;
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(10px);
   }
   100% {
-    transform: translate3d(-50%, 0, 0);
+    left: 110%;
+    transform: translateY(0px);
   }
 }
 
-@keyframes moveCloudsRight {
+@keyframes glideAcrossSkyReverse {
   0% {
-    transform: translate3d(-50%, 0, 0);
+    left: 110%;
+    transform: scaleX(-1) translateY(0px);
+  }
+  50% {
+    transform: scaleX(-1) translateY(-10px);
   }
   100% {
-    transform: translate3d(0%, 0, 0);
+    left: -55%;
+    transform: scaleX(-1) translateY(0px);
   }
 }
 
