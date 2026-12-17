@@ -47,6 +47,7 @@ function AppContent() {
   const [appData, setAppData] = useState(null);
   const [publicVacancies, setPublicVacancies] = useState(PUBLIC_FALLBACK_VACANCIES);
   const [backendConnected, setBackendConnected] = useState(true);
+  const [wakingServer, setWakingServer] = useState(false);
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState(() => localStorage.getItem('skyprep_theme') || 'light');
   const [sessionConfig, setSessionConfig] = useState({
@@ -84,11 +85,14 @@ function AppContent() {
   };
 
   useEffect(() => {
+    const wakeTimer = setTimeout(() => setWakingServer(true), 2500);
     const init = async () => {
       const token = getStoredToken();
       if (token) {
         try {
           await fetchAuthenticatedBootstrap();
+          clearTimeout(wakeTimer);
+          setWakingServer(false);
           setLoading(false);
           return;
         } catch (err) {
@@ -98,9 +102,12 @@ function AppContent() {
         }
       }
       await loadPublicCatalog();
+      clearTimeout(wakeTimer);
+      setWakingServer(false);
       setLoading(false);
     };
     init();
+    return () => clearTimeout(wakeTimer);
   }, []);
 
   const handleAuthSuccess = async (authResponse, targetVacancyId = null) => {
@@ -158,8 +165,13 @@ function AppContent() {
       <div className={`app-shell ${theme === 'dark' ? 'theme-dark' : ''}`}>
         <CloudParallax theme={theme} />
         <div className="main-container" style={{ textAlign: 'center', paddingTop: '120px' }}>
-          <div className="glass-card" style={{ display: 'inline-block', padding: '32px 48px' }}>
+          <div className="glass-card" style={{ display: 'inline-block', padding: '32px 48px', maxWidth: '480px' }}>
             <h2 style={{ margin: '0 0 8px' }}>☁️ Завантаження SkyPrep...</h2>
+            {wakingServer && (
+              <p style={{ margin: '8px 0 0', fontSize: '0.88rem', color: 'var(--slate-700)' }}>
+                ⏳ Прокидається сервер бекенду на Render (~15–25 секунд після паузи)...
+              </p>
+            )}
           </div>
         </div>
       </div>
