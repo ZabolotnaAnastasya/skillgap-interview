@@ -4,12 +4,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { config } from './config/env.js';
 import {
-  loadLocalDb,
+  initDatabase,
   saveLocalDb,
   resetLocalDb,
-  supabaseClient,
+  seedSupabaseDatabase,
+  dbStatus,
+  syncUserToSupabase,
   syncUserSkillToSupabase,
-  syncVacancyToSupabase
+  syncVacancyToSupabase,
+  syncWeeklyHistoryToSupabase,
+  syncInterviewSessionToSupabase
 } from './db/adapter.js';
 import {
   APPROVAL_THRESHOLD,
@@ -56,8 +60,16 @@ app.use(
 );
 app.use(express.json({ limit: '2mb' }));
 
-// Поточна база даних у пам'яті (синхронізується з локальним сховищем та Supabase)
-let db = loadLocalDb();
+// База даних ініціалізується при старті сервера з Supabase PostgreSQL (або локально)
+let db = {
+  users: [],
+  skills: [],
+  userSkills: [],
+  vacancies: [],
+  questions: [],
+  weeklyHistory: [],
+  interviewSessions: []
+};
 
 function getSkillsMap() {
   return new Map(db.skills.map((s) => [s.id, s]));
@@ -74,10 +86,37 @@ function getEvaluatedUserSkills(userId) {
     .map((us) => evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset));
 }
 
+function getUserWeeklyHistory(userId) {
+  const rows = (db.weeklyHistory || [])
+    .filter((w) => w.userId === userId)
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+
+  if (rows.length > 0) return rows;
+
+  // Якщо у користувача ще немає тижневої історії — створюємо початковий маршрут
+  return [
+    {
+      id: `wh_${userId}_1`,
+      userId,
+      sortOrder: 1,
+      weekLabel: 'Тиждень 1 (Зараз)',
+      period: 'Старт підготовки',
+      isCurrentStage: true,
+      avgMastery: 45,
+      matchScore: 45,
+      completedTasks: 0,
+      verifiedSkillsCount: 0,
+      skillsImproved: ['Стартовий профіль'],
+      summary: 'Початок тренувань: оберіть вакансію та пройдіть перші тести.'
+    }
+  ];
+}
+
 function buildPublicCatalogPayload() {
   return {
     authenticated: false,
-    dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
+    dbMode: dbStatus.mode,
+    supabaseConnected: dbStatus.supabaseConnected,
     geminiConfigured: Boolean(config.geminiApiKey),
     skillsCatalog: db.skills,
     vacancies: db.vacancies.filter((v) => !v.isCustom),
@@ -92,7 +131,12 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
   const skillsMap = getSkillsMap();
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
 
-  const vacanciesWithMatch = db.vacancies.map((vac) => {
+  // Користувач бачить усі базові вакансії + свої розпарсені вакансії
+  const visibleVacancies = db.vacancies.filter(
+    (v) => !v.isCustom || !v.userId || v.userId === user.id
+  );
+
+  const vacanciesWithMatch = visibleVacancies.map((vac) => {
     const analysis = calculateVacancyMatchAndRoadmap(vac, evaluatedSkills, skillsMap, db.questions);
     return {
       ...vac,
@@ -122,7 +166,6 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
     matchAnalysis: activeAnalysis
   });
 
-  // Оновлюємо поточний тиждень (Тиждень 4 — стейдж із літачком) актуальними агрегованими даними
   const avgMasteryNow =
     evaluatedSkills.length > 0
       ? Math.round(
@@ -132,7 +175,7 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
       : 50;
   const verifiedNow = evaluatedSkills.filter((s) => s.effectiveStatus === 'verified').length;
 
-  const weeklyHistory = (db.weeklyHistory || []).map((w) => {
+  const weeklyHistory = getUserWeeklyHistory(user.id).map((w) => {
     if (!w.isCurrentStage) return w;
     return {
       ...w,
@@ -154,7 +197,8 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
       bio: user.bio,
       simulatedDaysOffset: user.simulatedDaysOffset || 0
     },
-    dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
+    dbMode: dbStatus.mode,
+    supabaseConnected: dbStatus.supabaseConnected,
     geminiConfigured: Boolean(config.geminiApiKey),
     skillsCatalog: db.skills,
     userSkills: evaluatedSkills,
@@ -169,23 +213,30 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
 }
 
 // ============================================================================
-// ПУБЛІЧНІ ЕНДПОІНТИ (доступні гостям без входу)
+// ПУБЛІЧНІ ЕНДПОІНТИ
 // ============================================================================
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    dbMode: supabaseClient ? 'Supabase Cloud' : 'Local Storage',
-    geminiConfigured: Boolean(config.geminiApiKey)
+    dbMode: dbStatus.mode,
+    supabaseConnected: dbStatus.supabaseConnected,
+    supabaseError: dbStatus.error,
+    geminiConfigured: Boolean(config.geminiApiKey),
+    geminiModel: config.geminiModel,
+    stats: {
+      users: db.users.length,
+      skills: db.skills.length,
+      vacancies: db.vacancies.length,
+      questions: db.questions.length
+    }
   });
 });
 
-// Публічний каталог вакансій для неавторизованих відвідувачів
 app.get('/api/public/catalog', (_req, res) => {
   res.json(buildPublicCatalogPayload());
 });
 
-// Вхід за email та паролем (видає підписаний JWT-токен)
 app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body;
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -202,23 +253,19 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const token = signToken({ userId: user.id, email: user.email });
-  const payload = buildBootstrapPayload(user.id);
-  res.json({ token, ...payload });
+  res.json({ token, ...buildBootstrapPayload(user.id) });
 });
 
-// Швидкий демо-вхід (для тестування та демонстрації системи)
 app.post('/api/auth/demo', (_req, res) => {
   const demoUser = db.users.find((u) => u.id === 'user_demo_1') || db.users[0];
   if (!demoUser) {
     return res.status(404).json({ error: 'Демо-профіль не знайдено.' });
   }
   const token = signToken({ userId: demoUser.id, email: demoUser.email });
-  const payload = buildBootstrapPayload(demoUser.id);
-  res.json({ token, ...payload });
+  res.json({ token, ...buildBootstrapPayload(demoUser.id) });
 });
 
-// Реєстрація нового користувача з хешуванням пароля (scrypt)
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   const { name, email, password, targetRole, seniority, englishLevel, bio } = req.body;
   const cleanName = String(name || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -252,13 +299,13 @@ app.post('/api/auth/register', (req, res) => {
   };
 
   db.users.push(newUser);
+  await syncUserToSupabase(newUser);
 
-  // Автоматично витягуємо стартові скіли з опису досвіду або додаємо базові для напрямку
   const extracted = extractSkillsFromBio(`${newUser.targetRole} ${newUser.bio}`, db.skills);
   const initialSkills = extracted.length > 0 ? extracted : db.skills.slice(0, 4);
 
   for (const sk of initialSkills) {
-    db.userSkills.push({
+    const newSkill = {
       id: `us_${Date.now()}_${sk.id}`,
       userId: newUser.id,
       skillId: sk.id,
@@ -271,16 +318,36 @@ app.post('/api/auth/register', (req, res) => {
       lastVerifiedAt: null,
       lastPracticedAt: new Date().toISOString(),
       knowledgeGaps: []
-    });
+    };
+    db.userSkills.push(newSkill);
+    await syncUserSkillToSupabase(newSkill);
   }
 
-  saveLocalDb(db);
+  const initialWeek = {
+    id: `wh_${newUser.id}_1`,
+    userId: newUser.id,
+    sortOrder: 1,
+    weekLabel: 'Тиждень 1 (Зараз)',
+    period: 'Старт підготовки',
+    isCurrentStage: true,
+    avgMastery: 45,
+    matchScore: 45,
+    completedTasks: 0,
+    verifiedSkillsCount: 0,
+    skillsImproved: initialSkills.slice(0, 3).map((s) => `${s.name} (Заявлено)`),
+    summary: 'Профіль створено — пройдіть першу співбесіду, щоб підтвердити скіли.'
+  };
+  db.weeklyHistory.push(initialWeek);
+  await syncWeeklyHistoryToSupabase(initialWeek, 0);
+
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
   const token = signToken({ userId: newUser.id, email: newUser.email });
   res.status(201).json({ token, ...buildBootstrapPayload(newUser.id) });
 });
 
 // ============================================================================
-// ЗАХИЩЕНІ ЕНДПОІНТИ (вимагають валідний JWT-токен у Authorization: Bearer)
+// ЗАХИЩЕНІ ЕНДПОІНТИ (Authorization: Bearer <JWT>)
 // ============================================================================
 
 app.get('/api/bootstrap', requireAuth, (req, res) => {
@@ -292,7 +359,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
   res.json(payload);
 });
 
-app.put('/api/profile', requireAuth, (req, res) => {
+app.put('/api/profile', requireAuth, async (req, res) => {
   const { name, targetRole, seniority, englishLevel, bio, extractFromBio } = req.body;
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
@@ -302,6 +369,8 @@ app.put('/api/profile', requireAuth, (req, res) => {
   if (seniority) user.seniority = seniority;
   if (englishLevel) user.englishLevel = englishLevel;
   if (bio !== undefined) user.bio = String(bio);
+
+  await syncUserToSupabase(user);
 
   const newlyExtractedSkills = [];
   if (extractFromBio && bio) {
@@ -324,12 +393,14 @@ app.put('/api/profile', requireAuth, (req, res) => {
           knowledgeGaps: []
         };
         db.userSkills.push(created);
+        await syncUserSkillToSupabase(created);
         newlyExtractedSkills.push(sk.name);
       }
     }
   }
 
-  saveLocalDb(db);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
   res.json({
     ...buildBootstrapPayload(user.id),
     extractedSkillsMessage:
@@ -362,19 +433,20 @@ app.post('/api/skills/claim', requireAuth, async (req, res) => {
     };
     db.userSkills.push(newSkill);
     await syncUserSkillToSupabase(newSkill);
-    saveLocalDb(db);
+    if (!dbStatus.supabaseConnected) saveLocalDb(db);
   }
 
   res.json(buildBootstrapPayload(user.id));
 });
 
-app.post('/api/time-simulation', requireAuth, (req, res) => {
+app.post('/api/time-simulation', requireAuth, async (req, res) => {
   const { daysOffset = 0, vacancyId = null } = req.body;
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
   user.simulatedDaysOffset = Math.max(0, Number(daysOffset) || 0);
-  saveLocalDb(db);
+  await syncUserToSupabase(user);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
   res.json(buildBootstrapPayload(user.id, vacancyId));
 });
 
@@ -385,9 +457,12 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
   }
 
   const parsedVacancy = await parseVacancyWithLLM(rawText, db.skills, db.questions);
+  parsedVacancy.userId = req.authUser.userId;
+  parsedVacancy.createdAt = new Date().toISOString();
+
   db.vacancies.unshift(parsedVacancy);
   await syncVacancyToSupabase(parsedVacancy);
-  saveLocalDb(db);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
 
   const payload = buildBootstrapPayload(req.authUser.userId, parsedVacancy.id);
   res.json({
@@ -515,7 +590,9 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
 
   const nextRecommendedDifficulty = selectAdaptiveDifficulty(userSkill.masteryScore);
 
-  const currentWeek = (db.weeklyHistory || []).find((w) => w.isCurrentStage);
+  const currentWeek = (db.weeklyHistory || []).find(
+    (w) => w.userId === user.id && w.isCurrentStage
+  );
   if (currentWeek) {
     currentWeek.completedTasks = (currentWeek.completedTasks || 0) + 1;
     const skillTitle = skillsMap.get(question.skillId)?.name || question.skillId;
@@ -526,9 +603,10 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
       tag,
       ...(currentWeek.skillsImproved || []).filter((t) => !t.startsWith(skillTitle))
     ].slice(0, 4);
+    await syncWeeklyHistoryToSupabase(currentWeek, currentWeek.sortOrder || 4);
   }
 
-  db.interviewSessions.push({
+  const newSession = {
     id: `sess_${Date.now()}`,
     userId: user.id,
     vacancyId: vacancyId || null,
@@ -536,11 +614,22 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
     score: Math.round(evaluationResult.scoreRatio * 100),
     questionId: question.id,
     skillId: question.skillId,
+    results: [
+      {
+        mentionedConcepts: evaluationResult.mentionedConcepts || [],
+        missedConcepts: evaluationResult.missedConcepts || [],
+        deltaMastery: flagMove.deltaMastery
+      }
+    ],
     createdAt: simulatedNowIso
-  });
+  };
+  db.interviewSessions.push(newSession);
 
-  await syncUserSkillToSupabase(userSkill);
-  saveLocalDb(db);
+  await Promise.all([
+    syncUserSkillToSupabase(userSkill),
+    syncInterviewSessionToSupabase(newSession)
+  ]);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
 
   const bootstrap = buildBootstrapPayload(user.id, vacancyId);
   res.json({
@@ -559,8 +648,13 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/reset-demo', requireAuth, (_req, res) => {
-  db = resetLocalDb();
+app.post('/api/reset-demo', requireAuth, async (_req, res) => {
+  if (dbStatus.supabaseConnected) {
+    await seedSupabaseDatabase();
+    db = await initDatabase();
+  } else {
+    db = resetLocalDb();
+  }
   const demoUser = db.users.find((u) => u.id === 'user_demo_1') || db.users[0];
   const token = signToken({ userId: demoUser.id, email: demoUser.email });
   res.json({ token, ...buildBootstrapPayload(demoUser.id) });
@@ -576,6 +670,14 @@ app.get('*', (req, res, next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Сервер SkyPrep запущено: http://localhost:${PORT}`);
-});
+// Асинхронний старт сервера після підключення до Supabase / локального сховища
+async function startServer() {
+  db = await initDatabase();
+  app.listen(PORT, () => {
+    console.log(`🚀 Сервер SkyPrep запущено: http://localhost:${PORT}`);
+    console.log(`🗄️ Режим БД: ${dbStatus.mode}`);
+    console.log(`✨ Google Gemini API: ${config.geminiApiKey ? `Підключено (${config.geminiModel})` : 'Fallback-режим (додайте GEMINI_API_KEY у .env)'}`);
+  });
+}
+
+startServer();
