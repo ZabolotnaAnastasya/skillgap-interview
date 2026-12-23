@@ -73,8 +73,9 @@ export default function CloudParallax({ theme = 'light' }) {
 
   useEffect(() => {
     const handleMouseMove = (e) => {
-      const nx = (e.clientX / window.innerWidth - 0.5) * 32;
-      const ny = (e.clientY / window.innerHeight - 0.5) * 18;
+      // Відсоткові зміщення паралаксу для масштабування під будь-який екран
+      const nx = (e.clientX / window.innerWidth - 0.5) * 4;
+      const ny = (e.clientY / window.innerHeight - 0.5) * 2.5;
       setMouseOffset({ x: nx, y: ny });
     };
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
@@ -90,7 +91,7 @@ export default function CloudParallax({ theme = 'light' }) {
         <div
           className="stars-layer-container"
           style={{
-            transform: `translate3d(${-mouseOffset.x * 0.2}px, ${-mouseOffset.y * 0.2}px, 0)`
+            transform: `translate3d(${-mouseOffset.x * 0.4}%, ${-mouseOffset.y * 0.4}%, 0)`
           }}
         >
           <img src={starsUrl} alt="" className="stars-wave-img stars-wave-top" />
@@ -102,7 +103,7 @@ export default function CloudParallax({ theme = 'light' }) {
       <div
         className="clouds-over-stars-layer"
         style={{
-          transform: `translate3d(${mouseOffset.x * 0.5}px, ${mouseOffset.y * 0.4}px, 0)`
+          transform: `translate3d(${mouseOffset.x * 0.8}%, ${mouseOffset.y * 0.6}%, 0)`
         }}
       >
         {CLOUD_ITEMS.map((cls) => (

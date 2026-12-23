@@ -127,7 +127,7 @@ body {
 .stars-wave-img {
   position: absolute;
   width: 76%;
-  max-width: 1150px;
+  max-width: 92%;
   height: auto;
   object-fit: contain;
   filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.45));
@@ -135,9 +135,16 @@ body {
 }
 
 .stars-wave-top {
-  top: 2%;
+  top: 1%;
   right: -2%;
   opacity: 0.92;
+}
+
+.stars-wave-mid {
+  top: 32%;
+  left: 12%;
+  width: 68%;
+  opacity: 0.78;
 }
 
 .stars-wave-bottom {
@@ -158,7 +165,7 @@ body {
   }
 }
 
-/* Шар 2: Рухомі хмари (z-index: 10 — СТРОГО ПОВЕРХ зірок!) */
+/* Шар 2: Рухомі хмари (z-index: 10 — СТРОГО ПОВЕРХ зірок! Усі відстані й розміри у %) */
 .clouds-over-stars-layer {
   position: absolute;
   inset: -4%;
@@ -172,91 +179,91 @@ body {
   height: auto;
   object-fit: contain;
   user-select: none;
-  will-change: transform;
+  will-change: transform, left;
   opacity: 0.96;
   filter: drop-shadow(0 12px 28px rgba(3, 105, 161, 0.2));
 }
 
 .cloud-item-1 {
   top: -2%;
-  width: 680px;
+  width: 46%;
   animation: glideAcrossSky 46s linear infinite;
   animation-delay: -4s;
 }
 
 .cloud-item-2 {
   top: 6%;
-  width: 820px;
+  width: 56%;
   animation: glideAcrossSky 54s linear infinite;
   animation-delay: -28s;
 }
 
 .cloud-item-3 {
   top: 14%;
-  width: 560px;
+  width: 38%;
   animation: glideAcrossSkyReverse 42s linear infinite;
   animation-delay: -12s;
 }
 
 .cloud-item-4 {
   top: 22%;
-  width: 740px;
+  width: 50%;
   animation: glideAcrossSkyReverse 50s linear infinite;
   animation-delay: -35s;
 }
 
 .cloud-item-5 {
   top: 32%;
-  width: 620px;
+  width: 42%;
   animation: glideAcrossSky 38s linear infinite;
   animation-delay: -19s;
 }
 
 .cloud-item-6 {
   top: 40%;
-  width: 860px;
+  width: 58%;
   animation: glideAcrossSky 58s linear infinite;
   animation-delay: -44s;
 }
 
 .cloud-item-7 {
   top: 50%;
-  width: 520px;
+  width: 36%;
   animation: glideAcrossSkyReverse 40s linear infinite;
   animation-delay: -8s;
 }
 
 .cloud-item-8 {
   top: 58%;
-  width: 760px;
+  width: 52%;
   animation: glideAcrossSky 48s linear infinite;
   animation-delay: -24s;
 }
 
 .cloud-item-9 {
   bottom: 14%;
-  width: 640px;
+  width: 44%;
   animation: glideAcrossSkyReverse 44s linear infinite;
   animation-delay: -31s;
 }
 
 .cloud-item-10 {
   bottom: 4%;
-  width: 900px;
+  width: 62%;
   animation: glideAcrossSky 52s linear infinite;
   animation-delay: -15s;
 }
 
 .cloud-item-11 {
   bottom: -4%;
-  width: 780px;
+  width: 54%;
   animation: glideAcrossSky 45s linear infinite;
   animation-delay: -39s;
 }
 
 .cloud-item-12 {
   top: 18%;
-  width: 480px;
+  width: 34%;
   animation: glideAcrossSky 36s linear infinite;
   animation-delay: -2s;
 }
@@ -269,29 +276,29 @@ body {
 
 @keyframes glideAcrossSky {
   0% {
-    left: -55%;
-    transform: translateY(0px);
+    left: -62%;
+    transform: translateY(0%);
   }
   50% {
-    transform: translateY(10px);
+    transform: translateY(2%);
   }
   100% {
-    left: 110%;
-    transform: translateY(0px);
+    left: 108%;
+    transform: translateY(0%);
   }
 }
 
 @keyframes glideAcrossSkyReverse {
   0% {
-    left: 110%;
-    transform: scaleX(-1) translateY(0px);
+    left: 108%;
+    transform: scaleX(-1) translateY(0%);
   }
   50% {
-    transform: scaleX(-1) translateY(-10px);
+    transform: scaleX(-1) translateY(-2%);
   }
   100% {
-    left: -55%;
-    transform: scaleX(-1) translateY(0px);
+    left: -62%;
+    transform: scaleX(-1) translateY(0%);
   }
 }
 
@@ -458,21 +465,54 @@ body {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 20px;
 }
 
 .grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 18px;
 }
 
 .grid-4-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 16px;
   margin-bottom: 22px;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.select-responsive {
+  width: auto;
+  min-width: 240px;
+  max-width: 100%;
+}
+
+.page-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.inline-action-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .stat-tile {
@@ -717,7 +757,7 @@ body {
 
 .week-stops-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 14px;
   margin-top: 14px;
 }
@@ -882,6 +922,170 @@ body {
 .concept-tag.missed {
   background: var(--rose-100);
   color: var(--rose-600);
+}
+
+/* ==========================================================================
+   7. Адаптивні медіазапити (Планшет <= 1024px, Мобільний <= 768px, <= 480px)
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .top-navbar {
+    padding: 12px 18px;
+  }
+
+  .main-container {
+    padding: 20px 16px 48px;
+  }
+
+  .stars-wave-img {
+    width: 88%;
+  }
+
+  .cloud-item-1,
+  .cloud-item-2,
+  .cloud-item-4,
+  .cloud-item-6,
+  .cloud-item-8,
+  .cloud-item-10,
+  .cloud-item-11 {
+    width: 66%;
+  }
+
+  .cloud-item-3,
+  .cloud-item-5,
+  .cloud-item-7,
+  .cloud-item-9,
+  .cloud-item-12 {
+    width: 52%;
+  }
+}
+
+@media (max-width: 768px) {
+  .top-navbar {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .nav-links {
+    width: 100%;
+    order: 3;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .nav-link-item {
+    white-space: nowrap;
+    padding: 7px 12px;
+    font-size: 0.84rem;
+  }
+
+  .navbar-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .main-container {
+    padding: 16px 12px 44px;
+  }
+
+  .glass-card {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .grid-4-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .form-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .select-responsive {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .stat-tile {
+    padding: 13px 14px;
+  }
+
+  .stat-tile-value {
+    font-size: 1.45rem;
+  }
+
+  .skill-flag-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .flight-svg-canvas {
+    min-width: 600px;
+    height: 220px;
+  }
+
+  .stars-wave-img {
+    width: 96%;
+  }
+
+  .cloud-item-1,
+  .cloud-item-2,
+  .cloud-item-4,
+  .cloud-item-6,
+  .cloud-item-8,
+  .cloud-item-10,
+  .cloud-item-11 {
+    width: 82%;
+  }
+
+  .cloud-item-3,
+  .cloud-item-5,
+  .cloud-item-7,
+  .cloud-item-9,
+  .cloud-item-12 {
+    width: 68%;
+  }
+}
+
+@media (max-width: 480px) {
+  .grid-4-stats,
+  .form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .time-sim-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-amber {
+    font-size: 0.84rem;
+    padding: 9px 13px;
+  }
+
+  .glass-card h1 {
+    font-size: 1.32rem !important;
+  }
+
+  .cloud-item-1,
+  .cloud-item-2,
+  .cloud-item-4,
+  .cloud-item-6,
+  .cloud-item-8,
+  .cloud-item-10,
+  .cloud-item-11 {
+    width: 95%;
+  }
 }
 
 @media print {
