@@ -203,7 +203,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+            <div className="form-grid-3">
               <div>
                 <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Напрямок</label>
                 <select
@@ -283,9 +283,10 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
               <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
                 Додати скіл вручну
               </label>
-              <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+              <div className="inline-action-row" style={{ marginTop: '6px' }}>
                 <select
                   className="select-field"
+                  style={{ flex: '1 1 200px' }}
                   value={selectedNewSkillId}
                   onChange={(e) => setSelectedNewSkillId(e.target.value)}
                 >
