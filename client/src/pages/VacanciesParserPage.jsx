@@ -179,7 +179,7 @@ export default function VacanciesParserPage({
         {/* Права колонка: Детальний розбір обраної вакансії + Match Score + <SkillFlagCard /> (Місце #2) */}
         {currentVacancy && (
           <div className="glass-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '12px' }}>
+            <div className="page-header-row" style={{ alignItems: 'flex-start', marginBottom: '12px' }}>
               <div>
                 <span className="skill-category-tag">
                   {currentVacancy.track} • {currentVacancy.seniority} • English {currentVacancy.englishLevel}
@@ -309,7 +309,7 @@ export default function VacanciesParserPage({
                   background: isSelected ? 'var(--sky-50)' : 'var(--white)'
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                <div className="page-header-row" style={{ alignItems: 'flex-start', gap: '10px' }}>
                   <div>
                     <span className="skill-category-tag">
                       {vac.track} • {vac.seniority}
@@ -339,11 +339,11 @@ export default function VacanciesParserPage({
                   ))}
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <div className="page-header-row" style={{ marginTop: '6px', gap: '10px' }}>
                   <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
                     Питань у пулі: {vac.matchedQuestionIds?.length || 0}
                   </span>
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div className="inline-action-row">
                     <button
                       type="button"
                       className="btn-secondary"
