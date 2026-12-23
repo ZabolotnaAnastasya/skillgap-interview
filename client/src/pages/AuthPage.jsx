@@ -220,7 +220,7 @@ export default function AuthPage({ onAuthSuccess }) {
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="form-grid-2">
               <div>
                 <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Пароль (від 6 символів)</label>
                 <input
@@ -247,7 +247,7 @@ export default function AuthPage({ onAuthSuccess }) {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+            <div className="form-grid-3">
               <div>
                 <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Напрямок</label>
                 <select
