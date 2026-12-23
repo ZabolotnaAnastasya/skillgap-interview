@@ -190,11 +190,11 @@ export default function InterviewTrainerPage({
             ))}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="inline-action-row">
             <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Фокус на скілі:</label>
             <select
-              className="select-field"
-              style={{ width: 'auto', padding: '7px 12px', fontSize: '0.84rem' }}
+              className="select-field select-responsive"
+              style={{ padding: '7px 12px', fontSize: '0.84rem' }}
               value={filterSkillId}
               onChange={(e) => {
                 onUpdateSessionConfig({ ...sessionConfig, skillId: e.target.value });
