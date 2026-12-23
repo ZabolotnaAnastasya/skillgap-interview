@@ -12,6 +12,7 @@ import CloudParallax from './components/CloudParallax.jsx';
 import DashboardProfilePage from './pages/DashboardProfilePage.jsx';
 import VacanciesParserPage from './pages/VacanciesParserPage.jsx';
 import InterviewTrainerPage from './pages/InterviewTrainerPage.jsx';
+import RecruiterMeetPage from './pages/RecruiterMeetPage.jsx';
 import RoadmapPage from './pages/RoadmapPage.jsx';
 import CvAndReportsPage from './pages/CvAndReportsPage.jsx';
 import GuestVacanciesPage from './pages/GuestVacanciesPage.jsx';
@@ -217,6 +218,12 @@ function AppContent() {
             🎯 Співбесіда
           </NavLink>
           <NavLink
+            to="/meet"
+            className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
+          >
+            🎥 Міт
+          </NavLink>
+          <NavLink
             to="/roadmap"
             className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
           >
@@ -376,6 +383,18 @@ function AppContent() {
                   onUpdateSessionConfig={setSessionConfig}
                   onRefresh={setAppData}
                 />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/meet"
+            element={
+              <ProtectedRoute
+                isAuthenticated={isAuthenticated}
+                reason="Увійдіть або зареєструйтеся, щоб приєднатися до голосового міту з AI-рекрутером."
+              >
+                <RecruiterMeetPage appData={appData} onRefresh={setAppData} />
               </ProtectedRoute>
             }
           />

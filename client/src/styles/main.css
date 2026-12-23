@@ -925,6 +925,302 @@ body {
 }
 
 /* ==========================================================================
+   6.5. «Міт із рекрутером» (Google Meet UI + Анімація голосу + Камера)
+   ========================================================================== */
+.meet-lobby-avatar {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.6rem;
+  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  box-shadow: 0 12px 28px rgba(2, 132, 199, 0.35);
+}
+
+.meet-preview-video {
+  width: 100%;
+  max-width: 340px;
+  border-radius: 16px;
+  border: 2px solid var(--sky-300);
+  transform: scaleX(-1);
+}
+
+.meet-topbar {
+  padding: 12px 18px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.meet-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25);
+  animation: pulseLiveDot 1.6s infinite;
+}
+
+@keyframes pulseLiveDot {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.7;
+  }
+}
+
+.meet-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.meet-video-tile {
+  position: relative;
+  min-height: 280px;
+  border-radius: 22px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  background: linear-gradient(145deg, rgba(12, 30, 68, 0.92), rgba(7, 20, 48, 0.96));
+  color: #f8fafc;
+  border: 2px solid rgba(125, 211, 252, 0.28);
+  box-shadow: var(--shadow-soft);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.meet-video-tile.speaking {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.24), var(--shadow-soft);
+}
+
+.meet-video-tile.recording {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.24), var(--shadow-soft);
+}
+
+.meet-tile-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+.meet-avatar-circle {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.5rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.meet-avatar-circle.recruiter {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  box-shadow: 0 10px 26px rgba(14, 165, 233, 0.4);
+}
+
+.meet-avatar-circle.candidate {
+  background: linear-gradient(135deg, #0284c7, #059669);
+  font-size: 1.8rem;
+}
+
+.meet-live-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.meet-sound-wave {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+}
+
+.meet-sound-wave span {
+  width: 5px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(125, 211, 252, 0.45);
+  transition: height 0.2s ease;
+}
+
+.meet-sound-wave.active span {
+  background: #38bdf8;
+  animation: soundBarBounce 0.75s ease-in-out infinite alternate;
+}
+
+.meet-sound-wave.candidate-wave.active span {
+  background: #f87171;
+}
+
+.meet-sound-wave.active span:nth-child(2) {
+  animation-delay: 0.12s;
+}
+.meet-sound-wave.active span:nth-child(3) {
+  animation-delay: 0.24s;
+}
+.meet-sound-wave.active span:nth-child(4) {
+  animation-delay: 0.36s;
+}
+.meet-sound-wave.active span:nth-child(5) {
+  animation-delay: 0.48s;
+}
+
+@keyframes soundBarBounce {
+  0% {
+    height: 7px;
+  }
+  100% {
+    height: 28px;
+  }
+}
+
+.meet-tile-footer {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(8px);
+  padding: 6px 12px;
+  border-radius: 12px;
+}
+
+.meet-participant-name {
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+
+.meet-mini-btn {
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  background: rgba(2, 132, 199, 0.35);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.meet-controls-dock {
+  margin-top: 14px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.meet-dock-btn {
+  border: 1px solid var(--sky-300);
+  background: var(--surface-subtle);
+  color: var(--heading-color);
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.meet-dock-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #0ea5e9;
+}
+
+.meet-dock-btn.mic-ready {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.meet-dock-btn.mic-recording {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25);
+}
+
+.meet-dock-btn.active-pill {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.meet-dock-btn.muted-pill {
+  opacity: 0.72;
+}
+
+.meet-dock-btn.hangup-btn {
+  background: #be123c;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.meet-transcript-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.meet-bubble {
+  padding: 10px 13px;
+  border-radius: 14px;
+  max-width: 92%;
+}
+
+.meet-bubble.from-recruiter {
+  align-self: flex-start;
+  background: var(--sky-100);
+  color: var(--text-main);
+  border: 1px solid var(--sky-200);
+}
+
+.meet-bubble.from-candidate {
+  align-self: flex-end;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #ffffff;
+}
+
+/* ==========================================================================
    7. Адаптивні медіазапити (Планшет <= 1024px, Мобільний <= 768px, <= 480px)
    ========================================================================== */
 @media (max-width: 1024px) {
@@ -995,9 +1291,14 @@ body {
   }
 
   .grid-2,
-  .grid-3 {
+  .grid-3,
+  .meet-stage-grid {
     grid-template-columns: 1fr;
     gap: 14px;
+  }
+
+  .meet-video-tile {
+    min-height: 220px;
   }
 
   .grid-4-stats {
