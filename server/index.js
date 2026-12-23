@@ -34,6 +34,11 @@ import {
   signToken,
   requireAuth
 } from './services/authService.js';
+import {
+  createMeetSession,
+  processMeetTurn,
+  generateMeetSummary
+} from './services/meetService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,7 +63,10 @@ app.use(
     credentials: true
   })
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
+
+// Активні голосові сесії «Міту з рекрутером» у пам'яті
+const activeMeetSessions = new Map();
 
 // База даних ініціалізується при старті сервера з Supabase PostgreSQL (або локально)
 let db = {
@@ -645,6 +653,229 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
       nextRecommendedDifficulty,
       referenceSolution: question.referenceSolution || null
     }
+  });
+});
+
+// ============================================================================
+// ГОЛОСОВИЙ «МІТ ІЗ РЕКРУТЕРОМ» (STT + TTS + Gemini Audio + Follow-ups)
+// ============================================================================
+
+app.post('/api/meet/start', requireAuth, (req, res) => {
+  const { vacancyId = null, language = 'uk' } = req.body;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const vacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+
+  const session = createMeetSession({
+    user,
+    vacancy,
+    language: language === 'en' ? 'en' : 'uk',
+    skillsCatalog: db.skills,
+    questions: db.questions
+  });
+
+  activeMeetSessions.set(session.id, session);
+
+  res.json({
+    sessionId: session.id,
+    recruiterName: session.recruiterName,
+    vacancyId: session.vacancyId,
+    vacancyTitle: session.vacancyTitle,
+    company: session.company,
+    language: session.language,
+    totalSteps: session.plan.length,
+    currentStepIndex: session.currentStepIndex,
+    activeStep: session.plan[0],
+    messages: session.messages
+  });
+});
+
+app.post('/api/meet/turn', requireAuth, async (req, res) => {
+  const {
+    sessionId,
+    transcript = '',
+    audioBase64 = null,
+    audioMimeType = 'audio/webm',
+    usedHint = false
+  } = req.body;
+
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const session = activeMeetSessions.get(sessionId);
+  if (!session || session.userId !== user.id) {
+    return res.status(404).json({ error: 'Активну сесію дзвінка не знайдено. Почніть міт заново.' });
+  }
+
+  const turnOutcome = await processMeetTurn({
+    session,
+    transcript,
+    audioBase64,
+    audioMimeType,
+    usedHint
+  });
+
+  // Рухаємо флажок оціненого скіла та синхронізуємо зі сховищем / Supabase
+  let userSkill = db.userSkills.find(
+    (us) => us.userId === user.id && us.skillId === turnOutcome.evaluatedSkillId
+  );
+  if (!userSkill) {
+    userSkill = {
+      id: `us_${Date.now()}_${turnOutcome.evaluatedSkillId}`,
+      userId: user.id,
+      skillId: turnOutcome.evaluatedSkillId,
+      masteryScore: 35,
+      status: 'claimed',
+      seasonConfirmations: 0,
+      passedTest: false,
+      passedTheory: false,
+      passedCoding: false,
+      lastVerifiedAt: null,
+      lastPracticedAt: new Date().toISOString(),
+      knowledgeGaps: []
+    };
+    db.userSkills.push(userSkill);
+  }
+
+  const skillsMap = getSkillsMap();
+  const evaluatedBefore = evaluateSkillWithForgetting(
+    userSkill,
+    skillsMap.get(userSkill.skillId),
+    user.simulatedDaysOffset || 0
+  );
+
+  const flagMove = computeFlagMovement({
+    currentMastery: evaluatedBefore.effectiveMasteryScore,
+    scoreRatio: turnOutcome.scoreRatio,
+    difficulty: 2,
+    questionType: 'theory',
+    usedHint,
+    mode: 'full_interview'
+  });
+
+  const simulatedNowIso = new Date(
+    Date.now() + Number(user.simulatedDaysOffset || 0) * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  userSkill.masteryScore = flagMove.newMastery;
+  userSkill.lastPracticedAt = simulatedNowIso;
+
+  if (turnOutcome.scoreRatio >= 0.65) {
+    userSkill.passedTheory = true;
+    userSkill.knowledgeGaps = (userSkill.knowledgeGaps || []).filter(
+      (g) => g !== turnOutcome.evaluatedSubtopic
+    );
+  } else if (turnOutcome.evaluatedSubtopic) {
+    const gaps = new Set(userSkill.knowledgeGaps || []);
+    gaps.add(turnOutcome.evaluatedSubtopic);
+    userSkill.knowledgeGaps = [...gaps];
+  }
+
+  if (
+    userSkill.masteryScore >= APPROVAL_THRESHOLD &&
+    userSkill.passedTest &&
+    userSkill.passedTheory &&
+    (userSkill.passedCoding || userSkill.skillId === 'it_english' || userSkill.skillId === 'css_layout')
+  ) {
+    if (userSkill.status !== 'verified') {
+      userSkill.seasonConfirmations = Math.max(1, userSkill.seasonConfirmations || 0);
+    }
+    userSkill.status = 'verified';
+    userSkill.lastVerifiedAt = simulatedNowIso;
+  }
+
+  const currentWeek = (db.weeklyHistory || []).find(
+    (w) => w.userId === user.id && w.isCurrentStage
+  );
+  if (currentWeek) {
+    currentWeek.completedTasks = (currentWeek.completedTasks || 0) + 1;
+    const deltaSign =
+      flagMove.deltaMastery >= 0 ? `+${flagMove.deltaMastery}%` : `${flagMove.deltaMastery}%`;
+    const tag = `${turnOutcome.evaluatedSkillName} (${deltaSign})`;
+    currentWeek.skillsImproved = [
+      tag,
+      ...(currentWeek.skillsImproved || []).filter((t) => !t.startsWith(turnOutcome.evaluatedSkillName))
+    ].slice(0, 4);
+    await syncWeeklyHistoryToSupabase(currentWeek, currentWeek.sortOrder || 4);
+  }
+
+  const newSession = {
+    id: `sess_meet_${Date.now()}`,
+    userId: user.id,
+    vacancyId: session.vacancyId,
+    mode: 'recruiter_meet',
+    score: Math.round(turnOutcome.scoreRatio * 100),
+    questionId: turnOutcome.evaluatedQuestionId,
+    skillId: turnOutcome.evaluatedSkillId,
+    results: [
+      {
+        mentionedConcepts: turnOutcome.mentionedConcepts,
+        missedConcepts: turnOutcome.missedConcepts,
+        communicationScore: turnOutcome.communicationScore,
+        deltaMastery: flagMove.deltaMastery
+      }
+    ],
+    createdAt: simulatedNowIso
+  };
+  db.interviewSessions.push(newSession);
+
+  await Promise.all([
+    syncUserSkillToSupabase(userSkill),
+    syncInterviewSessionToSupabase(newSession)
+  ]);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  const bootstrap = buildBootstrapPayload(user.id, session.vacancyId);
+  res.json({
+    ...bootstrap,
+    meetState: {
+      sessionId: session.id,
+      recruiterName: session.recruiterName,
+      language: session.language,
+      totalSteps: session.plan.length,
+      currentStepIndex: session.currentStepIndex,
+      activeStep: turnOutcome.activeStep,
+      messages: session.messages,
+      isCompleted: turnOutcome.isCompleted,
+      lastTurn: {
+        candidateTranscript: turnOutcome.candidateTranscript,
+        recruiterReply: turnOutcome.recruiterReply,
+        scoreRatio: turnOutcome.scoreRatio,
+        communicationScore: turnOutcome.communicationScore,
+        mentionedConcepts: turnOutcome.mentionedConcepts,
+        missedConcepts: turnOutcome.missedConcepts,
+        feedback: turnOutcome.feedback,
+        askedFollowUp: turnOutcome.askedFollowUp,
+        engine: turnOutcome.engine,
+        evaluatedSkillId: turnOutcome.evaluatedSkillId,
+        evaluatedSkillName: turnOutcome.evaluatedSkillName,
+        flagMove
+      }
+    }
+  });
+});
+
+app.post('/api/meet/finish', requireAuth, (req, res) => {
+  const { sessionId } = req.body;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const session = activeMeetSessions.get(sessionId);
+  if (!session || session.userId !== user.id) {
+    return res.status(404).json({ error: 'Сесію міту не знайдено.' });
+  }
+
+  const summary = generateMeetSummary({ session });
+  activeMeetSessions.delete(sessionId);
+
+  const bootstrap = buildBootstrapPayload(user.id, session.vacancyId);
+  res.json({
+    ...bootstrap,
+    meetSummary: summary
   });
 });
 

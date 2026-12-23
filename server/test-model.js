@@ -15,7 +15,12 @@ import {
   signToken,
   verifyToken
 } from './services/authService.js';
-import { SEED_SKILLS, SEED_VACANCIES, SEED_QUESTIONS } from './db/seedData.js';
+import {
+  createMeetSession,
+  processMeetTurn,
+  generateMeetSummary
+} from './services/meetService.js';
+import { SEED_SKILLS, SEED_VACANCIES, SEED_QUESTIONS, SEED_USERS } from './db/seedData.js';
 
 console.log('🧪 Запуск модульних тестів математичної моделі та LLM-парсера...');
 
@@ -125,5 +130,27 @@ const decoded = verifyToken(jwt);
 assert.equal(decoded?.userId, 'user_42', 'JWT-токен має коректно декодувати userId');
 assert.equal(verifyToken(`${jwt}tampered`), null, 'Підроблений JWT-токен має бути відхилений');
 console.log('✅ Тест 7 пройдено: scrypt-хешування та HS256 JWT перевірка працюють коректно');
+
+// Тест 8: Голосовий «Міт із рекрутером» (старт сесії, раунд із follow-up/оцінкою, підсумок)
+const meetSess = createMeetSession({
+  user: SEED_USERS[0],
+  vacancy: SEED_VACANCIES[3],
+  language: 'uk',
+  skillsCatalog: SEED_SKILLS,
+  questions: SEED_QUESTIONS
+});
+assert.ok(meetSess.plan.length > 0, 'План міту має містити питання під обрану вакансію');
+const turn1 = await processMeetTurn({
+  session: meetSess,
+  transcript: 'Для RAG ми робимо chunking з overlap, будуємо embeddings, шукаємо cosine similarity і додаємо grounded prompting щоб уникнути галюцинацій.',
+  usedHint: false
+});
+assert.ok(turn1.recruiterReply.length > 10, 'Рекрутер має повернути природну репліку для TTS');
+assert.ok(turn1.mentionedConcepts.length >= 2, 'Мають бути виділені згадані концепти');
+const summary = generateMeetSummary({ session: meetSess });
+assert.equal(summary.turnsCount, 1, 'У підсумку має бути враховано 1 відповідь');
+console.log(
+  `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%)`
+);
 
 console.log('🎉 Усі тести системи успішно пройдено!');

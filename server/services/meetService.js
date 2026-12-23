@@ -1,0 +1,363 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { config } from '../config/env.js';
+import { evaluateCandidateAnswer } from './geminiService.js';
+
+/**
+ * Сервіс голосового «Міту з рекрутером» (STT + TTS + AI follow-up діалог)
+ * - Приймає транскрипт із браузерного Web Speech API АБО сире аудіо (base64) із MediaRecorder
+ * - Через Google Gemini нативно розпізнає аудіо, оцінює точність і комунікацію та формує природне follow-up питання
+ * - Має повноцінний автономний fallback, якщо Gemini API недоступний
+ */
+
+function getGeminiMeetModel() {
+  if (!config.geminiApiKey) return null;
+  try {
+    const genAI = new GoogleGenerativeAI(config.geminiApiKey);
+    return genAI.getGenerativeModel({
+      model: config.geminiModel,
+      generationConfig: { responseMimeType: 'application/json' }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalog = [], questions = [] }) {
+  const isEn = language === 'en';
+  const reqSkillIds = (vacancy?.requiredSkills || []).map((s) => s.skillId);
+
+  // Формуємо план 4 питань під обрану вакансію (пріоритет: theory + coding + english_test)
+  const vacancyQuestions = questions.filter((q) => reqSkillIds.includes(q.skillId));
+  const preferredOrder = [
+    ...vacancyQuestions.filter((q) => q.type === 'theory'),
+    ...vacancyQuestions.filter((q) => q.type === 'coding'),
+    ...vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test')
+  ];
+
+  // Залишаємо унікальні питання (максимум 4 кроки на один комфортний міт)
+  const seenIds = new Set();
+  const plan = [];
+  for (const q of preferredOrder) {
+    if (!seenIds.has(q.id)) {
+      seenIds.add(q.id);
+      const skillMeta = skillsCatalog.find((s) => s.id === q.skillId);
+      plan.push({
+        questionId: q.id,
+        skillId: q.skillId,
+        skillName: skillMeta?.name || q.skillId,
+        title: q.title,
+        prompt: q.prompt,
+        hint: q.hint,
+        subtopic: q.subtopic,
+        expectedConcepts: q.expectedConcepts || [],
+        referenceSolution: q.referenceSolution || ''
+      });
+    }
+    if (plan.length >= 4) break;
+  }
+
+  // Якщо раптом у вакансії мало питань, добираємо з загальної бази
+  if (plan.length === 0 && questions.length > 0) {
+    const q = questions[0];
+    plan.push({
+      questionId: q.id,
+      skillId: q.skillId,
+      skillName: skillsCatalog.find((s) => s.id === q.skillId)?.name || q.skillId,
+      title: q.title,
+      prompt: q.prompt,
+      hint: q.hint,
+      subtopic: q.subtopic,
+      expectedConcepts: q.expectedConcepts || [],
+      referenceSolution: q.referenceSolution || ''
+    });
+  }
+
+  const firstItem = plan[0];
+  const candidateFirstName = (user?.name || 'Кандидате').split(' ')[0];
+  const recruiterName = isEn ? 'Elena (Tech Recruiter)' : 'Олена (Tech Recruiter)';
+  const companyName = vacancy?.company || 'SkyPrep Tech';
+  const roleTitle = vacancy?.title || user?.targetRole || 'Software Engineer';
+
+  const greetingText = isEn
+    ? `Hi ${candidateFirstName}! I'm Elena, Technical Recruiter at ${companyName}. Great to meet you! Today we'll have a friendly technical chat for the ${roleTitle} role. Let's start with ${firstItem.skillName}: ${firstItem.prompt}`
+    : `Привіт, ${candidateFirstName}! Я Олена, технічний рекрутер компанії ${companyName}. Рада знайомству! Проведемо комфортну технічну розмову на позицію «${roleTitle}». Почнемо зі скіла «${firstItem.skillName}»: ${firstItem.prompt}`;
+
+  const session = {
+    id: `meet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    userId: user.id,
+    vacancyId: vacancy?.id || null,
+    vacancyTitle: roleTitle,
+    company: companyName,
+    recruiterName,
+    language: isEn ? 'en' : 'uk',
+    plan,
+    currentStepIndex: 0,
+    followUpUsedOnStep: false,
+    startedAt: new Date().toISOString(),
+    messages: [
+      {
+        id: `msg_${Date.now()}`,
+        role: 'recruiter',
+        text: greetingText,
+        skillId: firstItem.skillId,
+        skillName: firstItem.skillName,
+        timestamp: new Date().toISOString()
+      }
+    ],
+    evaluations: []
+  };
+
+  return session;
+}
+
+export async function processMeetTurn({
+  session,
+  transcript = '',
+  audioBase64 = null,
+  audioMimeType = 'audio/webm',
+  usedHint = false
+}) {
+  const isEn = session.language === 'en';
+  const currentItem = session.plan[session.currentStepIndex] || session.plan[session.plan.length - 1];
+  const nextStepIndex = session.currentStepIndex + 1;
+  const nextItem = session.plan[nextStepIndex] || null;
+  const shouldAskFollowUp = !session.followUpUsedOnStep;
+
+  const model = getGeminiMeetModel();
+  let result = null;
+
+  if (model && (audioBase64 || String(transcript).trim().length > 0)) {
+    try {
+      const langInstruction = isEn
+        ? 'Respond strictly in natural, friendly professional English.'
+        : 'Відповідай виключно природною, доброзичливою українською мовою (технічні терміни можна залишати англійською).';
+
+      const promptText = `You are ${session.recruiterName} conducting a live voice technical interview for "${session.vacancyTitle}" at ${session.company}.
+${langInstruction}
+
+Current topic: "${currentItem.title}" (Skill: ${currentItem.skillName}, Subtopic: ${currentItem.subtopic})
+Current question asked: "${currentItem.prompt}"
+Expected engineering concepts: ${JSON.stringify(currentItem.expectedConcepts)}
+Reference answer: "${currentItem.referenceSolution}"
+Candidate text transcript (may be empty if audio is attached): "${String(transcript || '').trim()}"
+Next planned topic (if moving on): ${nextItem ? `"${nextItem.skillName}: ${nextItem.prompt}"` : 'NONE (wrap up the interview warmly)'}
+Can ask 1 brief follow-up on current topic if candidate missed important concepts: ${shouldAskFollowUp ? 'YES' : 'NO, move to next planned topic or wrap up'}.
+
+Tasks:
+1. If audio is provided, transcribe what the candidate said accurately into "candidateTranscript" (preserving technical terms). Otherwise echo the provided text transcript.
+2. Evaluate technical accuracy ("scoreRatio" from 0.0 to 1.0) and verbal communication clarity ("communicationScore" from 40 to 100).
+3. Identify which concepts from expectedConcepts were covered ("mentionedConcepts") and missed ("missedConcepts").
+4. Write a concise, natural spoken "recruiterReply" (2-4 sentences max, suitable for Text-to-Speech) reacting to the candidate's answer and either asking a clarifying follow-up ("askedFollowUp": true) OR moving smoothly to the next topic ("askedFollowUp": false).
+
+Return STRICT JSON:
+{
+  "candidateTranscript": "string",
+  "scoreRatio": 0.8,
+  "communicationScore": 85,
+  "mentionedConcepts": ["..."],
+  "missedConcepts": ["..."],
+  "feedback": "Short 1-2 sentence technical note",
+  "askedFollowUp": false,
+  "recruiterReply": "Natural spoken reply + next question"
+}`;
+
+      const parts = [{ text: promptText }];
+      if (audioBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: audioMimeType || 'audio/webm',
+            data: audioBase64
+          }
+        });
+      }
+
+      const response = await model.generateContent(parts);
+      const parsed = JSON.parse(response.response.text());
+
+      if (parsed && typeof parsed.scoreRatio === 'number' && parsed.recruiterReply) {
+        result = {
+          candidateTranscript: parsed.candidateTranscript || transcript || '(Голосова відповідь)',
+          scoreRatio: Math.max(0, Math.min(1, parsed.scoreRatio)),
+          communicationScore: Math.max(35, Math.min(100, Math.round(parsed.communicationScore || 78))),
+          mentionedConcepts: Array.isArray(parsed.mentionedConcepts) ? parsed.mentionedConcepts : [],
+          missedConcepts: Array.isArray(parsed.missedConcepts) ? parsed.missedConcepts : [],
+          feedback: parsed.feedback || '',
+          askedFollowUp: Boolean(parsed.askedFollowUp && shouldAskFollowUp),
+          recruiterReply: parsed.recruiterReply,
+          engine: audioBase64 ? 'gemini-native-audio-stt' : 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini Meet fallback triggered:', err.message);
+    }
+  }
+
+  // Fallback-обробка (якщо немає ключа Gemini або помилка мережі)
+  if (!result) {
+    const fallbackText =
+      String(transcript || '').trim() ||
+      (audioBase64
+        ? isEn
+          ? '(Voice recording received — configure GEMINI_API_KEY for audio transcription)'
+          : '(Аудіозапис отримано — для розшифровки сирого аудіо підключіть GEMINI_API_KEY або скористайтеся живим STT у Chrome)'
+        : '');
+
+    const evalRes = await evaluateCandidateAnswer({
+      question: currentItem,
+      userAnswer: fallbackText,
+      usedHint
+    });
+
+    const wordCount = fallbackText.split(/\s+/).filter(Boolean).length;
+    const commScore = Math.min(96, Math.max(52, 58 + Math.min(32, wordCount * 1.4)));
+    const askFollowUpNow =
+      shouldAskFollowUp && evalRes.missedConcepts.length > 0 && evalRes.scoreRatio < 0.85;
+
+    let recruiterReply = '';
+    if (askFollowUpNow) {
+      const missingFocus = evalRes.missedConcepts.slice(0, 2).join(', ');
+      recruiterReply = isEn
+        ? `Thanks for sharing! You touched on good points. Could you clarify a bit more about ${missingFocus} in this context?`
+        : `Дякую за відповідь! Ви добре окреслили базу. А можете трохи детальніше уточнити про ${missingFocus} у цьому контексті?`;
+    } else if (nextItem) {
+      recruiterReply = isEn
+        ? `Got it, thanks! Let's move on to ${nextItem.skillName}. ${nextItem.prompt}`
+        : `Зрозуміло, дякую! Рухаємося далі до скіла «${nextItem.skillName}». ${nextItem.prompt}`;
+    } else {
+      recruiterReply = isEn
+        ? `Thank you so much for this great conversation! We covered all planned topics. Press "Finish Call" to view your detailed interview summary and skill updates.`
+        : `Щиро дякую за класну розмову! Ми пройшли всі заплановані теми. Натисніть «Завершити дзвінок», щоб переглянути підсумковий фідбек і оновлення ваших скілів.`;
+    }
+
+    result = {
+      candidateTranscript: fallbackText || (isEn ? '(No speech detected)' : '(Відповідь порожня)'),
+      scoreRatio: evalRes.scoreRatio,
+      communicationScore: Math.round(commScore),
+      mentionedConcepts: evalRes.mentionedConcepts,
+      missedConcepts: evalRes.missedConcepts,
+      feedback: evalRes.feedback,
+      askedFollowUp: askFollowUpNow,
+      recruiterReply,
+      engine: 'hybrid-semantic'
+    };
+  }
+
+  // Записуємо репліку кандидата, оцінку та відповідь рекрутера в історію міту
+  const nowIso = new Date().toISOString();
+  session.messages.push({
+    id: `msg_u_${Date.now()}`,
+    role: 'candidate',
+    text: result.candidateTranscript,
+    skillId: currentItem.skillId,
+    timestamp: nowIso
+  });
+
+  session.evaluations.push({
+    stepIndex: session.currentStepIndex,
+    skillId: currentItem.skillId,
+    skillName: currentItem.skillName,
+    subtopic: currentItem.subtopic,
+    scoreRatio: result.scoreRatio,
+    communicationScore: result.communicationScore,
+    mentionedConcepts: result.mentionedConcepts,
+    missedConcepts: result.missedConcepts,
+    usedHint
+  });
+
+  // Визначаємо, чи лишаємось на поточному питанні (follow-up), чи переходимо до наступного
+  let isCompleted = false;
+  if (result.askedFollowUp) {
+    session.followUpUsedOnStep = true;
+  } else if (nextItem) {
+    session.currentStepIndex = nextStepIndex;
+    session.followUpUsedOnStep = false;
+  } else {
+    isCompleted = true;
+  }
+
+  const activeAfter = session.plan[session.currentStepIndex] || currentItem;
+
+  session.messages.push({
+    id: `msg_r_${Date.now() + 1}`,
+    role: 'recruiter',
+    text: result.recruiterReply,
+    skillId: activeAfter.skillId,
+    skillName: activeAfter.skillName,
+    isFollowUp: result.askedFollowUp,
+    timestamp: new Date().toISOString()
+  });
+
+  return {
+    ...result,
+    evaluatedSkillId: currentItem.skillId,
+    evaluatedSkillName: currentItem.skillName,
+    evaluatedSubtopic: currentItem.subtopic,
+    evaluatedQuestionId: currentItem.questionId,
+    activeStep: activeAfter,
+    isCompleted
+  };
+}
+
+export function generateMeetSummary({ session }) {
+  const isEn = session.language === 'en';
+  const evals = session.evaluations || [];
+
+  const technicalAccuracy =
+    evals.length > 0
+      ? Math.round((evals.reduce((acc, e) => acc + e.scoreRatio * 100, 0) / evals.length))
+      : 0;
+  const communicationScore =
+    evals.length > 0
+      ? Math.round(evals.reduce((acc, e) => acc + (e.communicationScore || 75), 0) / evals.length)
+      : 0;
+  const overallScore = Math.round(technicalAccuracy * 0.65 + communicationScore * 0.35);
+
+  const strengthsSet = new Set();
+  const gapsSet = new Set();
+  const skillsTouched = new Set();
+
+  for (const e of evals) {
+    skillsTouched.add(e.skillName);
+    for (const c of e.mentionedConcepts || []) strengthsSet.add(`${e.skillName}: ${c}`);
+    if (e.scoreRatio < 0.7 || (e.missedConcepts || []).length > 0) {
+      if (e.subtopic) gapsSet.add(`${e.skillName} — ${e.subtopic}`);
+      for (const m of (e.missedConcepts || []).slice(0, 2)) {
+        gapsSet.add(`${e.skillName}: ${m}`);
+      }
+    }
+  }
+
+  let verdict = '';
+  if (evals.length === 0) {
+    verdict = isEn
+      ? 'The call ended before any answers were recorded. Try answering at least 1–2 questions next time!'
+      : 'Дзвінок завершився до першої відповіді. Спробуйте відповісти хоча б на 1–2 питання рекрутера!';
+  } else if (overallScore >= 80) {
+    verdict = isEn
+      ? `Strong interview performance (${overallScore}%)! You communicated technical concepts clearly and confidently. Ready for real interviews!`
+      : `Сильний результат співбесіди (${overallScore}%)! Ви впевнено і структуровано пояснюєте технічні рішення — чудовий рівень готовності до реального інтерв’ю.`;
+  } else if (overallScore >= 60) {
+    verdict = isEn
+      ? `Good solid foundation (${overallScore}%). Focus on the missed concepts below in your Roadmap to push your skills past the 75% verification threshold.`
+      : `Хороша впевнена база (${overallScore}%). Опрацюйте пропущені підтеми у вашому Roadmap, щоб закріпити флажки скілів вище порогу 75%.`;
+  } else {
+    verdict = isEn
+      ? `Great warm-up (${overallScore}%). We identified clear knowledge gaps to add to your Roadmap so your next mock interview feels much easier.`
+      : `Чудова розминка (${overallScore}%). Ми точно виявили прогалини та додали їх у ваш Roadmap — після повторення наступний міт пройде значно легше.`;
+  }
+
+  return {
+    sessionId: session.id,
+    vacancyTitle: session.vacancyTitle,
+    language: session.language,
+    turnsCount: evals.length,
+    technicalAccuracy,
+    communicationScore,
+    overallScore,
+    skillsTouched: [...skillsTouched],
+    strengths: [...strengthsSet].slice(0, 6),
+    roadmapAdditions: [...gapsSet].slice(0, 6),
+    verdict,
+    finishedAt: new Date().toISOString()
+  };
+}
