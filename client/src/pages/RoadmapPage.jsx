@@ -86,13 +86,12 @@ export default function RoadmapPage({
             </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div className="inline-action-row" style={{ gap: '10px' }}>
             <label style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--heading-color)' }}>
               Вакансія:
             </label>
             <select
-              className="select-field"
-              style={{ width: 'auto', minWidth: '250px' }}
+              className="select-field select-responsive"
               value={currentVacancy?.id || ''}
               onChange={(e) => onSelectVacancy(e.target.value)}
             >
