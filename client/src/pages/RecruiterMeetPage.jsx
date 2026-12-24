@@ -12,7 +12,14 @@ function formatTimer(totalSec) {
 
 export default function RecruiterMeetPage({ appData, onRefresh }) {
   const navigate = useNavigate();
-  const { user, vacancies = [], activeVacancyId, userSkills = [], skillsCatalog = [] } = appData;
+  const {
+    user,
+    vacancies = [],
+    activeVacancyId,
+    userSkills = [],
+    skillsCatalog = [],
+    questions = []
+  } = appData;
 
   const [selectedVacancyId, setSelectedVacancyId] = useState(
     activeVacancyId || vacancies[0]?.id || ''
@@ -305,6 +312,98 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     }
   };
 
+  // ========================== Резервний клієнтський движок міту (якщо Render ще оновлює /api/meet) ==========================
+  const buildLocalMeetSession = () => {
+    const isEn = language === 'en';
+    const vac =
+      vacancies.find((v) => v.id === selectedVacancyId) ||
+      vacancies.find((v) => v.track === user?.targetRole) ||
+      vacancies[0];
+    const reqIds = (vac?.requiredSkills || []).map((s) => s.skillId);
+    const vacQ = questions.filter((q) => reqIds.includes(q.skillId));
+    const theoryPool = vacQ.filter((q) => q.type === 'theory');
+    const codingPool = vacQ.filter((q) => q.type === 'coding');
+    const fallbackCoding = questions.filter((q) => q.type === 'coding');
+    const testPool = vacQ.filter((q) => q.type === 'test' || q.type === 'english_test');
+
+    const ordered = [
+      ...theoryPool.slice(0, 1),
+      ...(codingPool.length > 0 ? codingPool.slice(0, 1) : fallbackCoding.slice(0, 1)),
+      ...theoryPool.slice(1),
+      ...codingPool.slice(1),
+      ...testPool
+    ];
+
+    const seen = new Set();
+    const plan = [];
+    for (const q of ordered) {
+      if (!seen.has(q.id)) {
+        seen.add(q.id);
+        plan.push({
+          questionId: q.id,
+          type: q.type || 'theory',
+          skillId: q.skillId,
+          skillName: skillsCatalog.find((s) => s.id === q.skillId)?.name || q.skillId,
+          title: q.title,
+          prompt: q.prompt,
+          hint: q.hint,
+          subtopic: q.subtopic,
+          starterCode: q.starterCode || '',
+          expectedConcepts: q.expectedConcepts || [],
+          referenceSolution: q.referenceSolution || ''
+        });
+      }
+      if (plan.length >= 4) break;
+    }
+
+    const first = plan[0] || {
+      questionId: 'local_1',
+      type: 'coding',
+      skillId: 'nodejs_backend',
+      skillName: 'Technical Interview',
+      title: 'Практичне завдання',
+      prompt: 'Опишіть та реалізуйте рішення задачі у спільному вікні.',
+      hint: 'Розбийте задачу на кроки та поясніть складність алгоритму.',
+      subtopic: 'Загальна інженерія',
+      starterCode: 'function solve(input) {\n  // Ваш код тут\n}\n',
+      expectedConcepts: ['Алгоритм', 'Складність'],
+      referenceSolution: ''
+    };
+
+    const firstName = (user?.name || 'Кандидате').split(' ')[0];
+    const recruiterName = isEn ? 'Elena (Tech Recruiter)' : 'Олена (Tech Recruiter)';
+    const roleTitle = vac?.title || user?.targetRole || 'Software Engineer';
+    const companyName = vac?.company || 'SkyPrep Tech';
+    const greetingText = isEn
+      ? `Hi ${firstName}! I'm Elena, Technical Recruiter at ${companyName}. Let's chat for the ${roleTitle} role. Starting with ${first.skillName}: ${first.prompt}`
+      : `Привіт, ${firstName}! Я Олена, технічний рекрутер компанії ${companyName}. Проведемо технічну розмову на позицію «${roleTitle}». Почнемо зі скіла «${first.skillName}»: ${first.prompt}`;
+
+    return {
+      sessionId: `local_meet_${Date.now()}`,
+      isLocalFallback: true,
+      recruiterName,
+      vacancyId: vac?.id || null,
+      vacancyTitle: roleTitle,
+      company: companyName,
+      language: isEn ? 'en' : 'uk',
+      plan,
+      evaluations: [],
+      totalSteps: plan.length,
+      currentStepIndex: 0,
+      activeStep: first,
+      messages: [
+        {
+          id: `msg_${Date.now()}`,
+          role: 'recruiter',
+          text: greetingText,
+          skillId: first.skillId,
+          skillName: first.skillName,
+          timestamp: new Date().toISOString()
+        }
+      ]
+    };
+  };
+
   // ========================== API-взаємодія міту ==========================
   const handleStartCall = async () => {
     setMicError(null);
@@ -336,7 +435,20 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         speakRecruiterText(firstMsg, data.language);
       }
     } catch (err) {
-      setMicError(err.message);
+      // Якщо на Render ще не оновилися нові маршрути /api/meet/* (404) — відкриваємо міт локально без блокування!
+      if (err.status === 404 || !err.status) {
+        const localData = buildLocalMeetSession();
+        setMeetState(localData);
+        if (localData.activeStep?.type === 'coding') {
+          setSharedCode(localData.activeStep.starterCode || '');
+        }
+        const firstMsg = localData.messages?.[0]?.text;
+        if (firstMsg) {
+          speakRecruiterText(firstMsg, localData.language);
+        }
+      } else {
+        setMicError(err.message);
+      }
     } finally {
       setIsSending(false);
     }
@@ -356,6 +468,140 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
     setIsSending(true);
     setMicError(null);
+
+    // Якщо міт працює в локальному fallback-режимі (доки Render оновлює /api/meet/*)
+    if (meetState.isLocalFallback) {
+      try {
+        const currentStep = meetState.activeStep;
+        const combined = [String(transcript || '').trim(), String(codeAnswer || '').trim()]
+          .filter(Boolean)
+          .join('\n\n');
+        const lower = combined.toLowerCase();
+        const concepts = currentStep?.expectedConcepts || [];
+        const mentioned = concepts.filter((c) =>
+          c
+            .toLowerCase()
+            .split(/[\s/(),]+/)
+            .filter((w) => w.length > 2)
+            .some((w) => lower.includes(w))
+        );
+        const missed = concepts.filter((c) => !mentioned.includes(c));
+        const ratio =
+          concepts.length > 0
+            ? Math.min(1, Number(((mentioned.length / concepts.length) * 0.85 + (combined.length > 60 ? 0.15 : 0)).toFixed(2)))
+            : combined.length > 30
+            ? 0.8
+            : 0.4;
+        const commScore = Math.min(95, Math.max(55, Math.round(60 + combined.split(/\s+/).length * 1.3)));
+
+        // Пробуємо синхронізувати оцінку скіла через вже існуючий /api/interview/answer
+        let flagMove = { previousMastery: 55, newMastery: Math.min(100, Math.round(55 + (ratio >= 0.6 ? 12 : -7))), deltaMastery: ratio >= 0.6 ? 12 : -7 };
+        if (currentStep?.questionId && !String(currentStep.questionId).startsWith('local_')) {
+          try {
+            const syncRes = await apiFetch('/api/interview/answer', {
+              method: 'POST',
+              body: JSON.stringify({
+                questionId: currentStep.questionId,
+                textAnswer: combined,
+                selectedOption: 1,
+                usedHint,
+                mode: 'full_interview',
+                vacancyId: meetState.vacancyId
+              })
+            });
+            onRefresh(syncRes);
+            if (syncRes?.lastAnswerOutcome?.flagMove) {
+              flagMove = syncRes.lastAnswerOutcome.flagMove;
+            }
+          } catch {
+            // залишаємо локальний розрахунок флажка
+          }
+        }
+
+        const nextIdx = (meetState.currentStepIndex || 0) + 1;
+        const nextStep = meetState.plan?.[nextIdx] || null;
+        const isEn = meetState.language === 'en';
+        let recruiterReply = '';
+        if (nextStep) {
+          recruiterReply =
+            nextStep.type === 'coding'
+              ? isEn
+                ? `Thanks! Now I'm sharing a live coding window for ${nextStep.skillName}. Write your code there: ${nextStep.prompt}`
+                : `Дякую! Зараз я поширю вікно редактора коду для задачі зі скіла «${nextStep.skillName}». Пишіть рішення прямо у спільному вікні: ${nextStep.prompt}`
+              : isEn
+              ? `Got it! Let's move on to ${nextStep.skillName}: ${nextStep.prompt}`
+              : `Зрозуміло! Переходимо до скіла «${nextStep.skillName}»: ${nextStep.prompt}`;
+        } else {
+          recruiterReply = isEn
+            ? 'Thank you! We covered all topics. Click "Finish" to see your interview summary.'
+            : 'Дякую за розмову! Ми пройшли всі теми. Натисни «Завершити», щоб переглянути підсумковий фідбек.';
+        }
+
+        const displayText =
+          String(transcript || '').trim() ||
+          (codeAnswer ? '[Надіслано код у спільному вікні]' : '(Відповідь)');
+
+        const nextEval = {
+          skillName: currentStep.skillName,
+          subtopic: currentStep.subtopic,
+          scoreRatio: ratio,
+          communicationScore: commScore,
+          mentionedConcepts: mentioned,
+          missedConcepts: missed
+        };
+
+        setFrownLevel((prev) => {
+          if (ratio >= 0.78 && missed.length <= 1) return Math.max(0, Number((prev - 0.34).toFixed(2)));
+          if (ratio >= 0.6) return Math.max(0, Math.min(1, Number((prev + 0.08 * missed.length - 0.12).toFixed(2))));
+          return Math.min(1, Number((prev + 0.28 + Math.min(0.24, missed.length * 0.08)).toFixed(2)));
+        });
+
+        setMeetState((prev) => ({
+          ...prev,
+          currentStepIndex: nextStep ? nextIdx : prev.currentStepIndex,
+          activeStep: nextStep || prev.activeStep,
+          evaluations: [...(prev.evaluations || []), nextEval],
+          messages: [
+            ...(prev.messages || []),
+            { id: `msg_u_${Date.now()}`, role: 'candidate', text: displayText, timestamp: new Date().toISOString() },
+            {
+              id: `msg_r_${Date.now() + 1}`,
+              role: 'recruiter',
+              text: recruiterReply,
+              skillId: (nextStep || currentStep).skillId,
+              skillName: (nextStep || currentStep).skillName,
+              timestamp: new Date().toISOString()
+            }
+          ],
+          lastTurn: {
+            candidateTranscript: displayText,
+            recruiterReply,
+            scoreRatio: ratio,
+            communicationScore: commScore,
+            mentionedConcepts: mentioned,
+            missedConcepts: missed,
+            feedback:
+              ratio >= 0.7
+                ? 'Гарна відповідь! Ключові концепти розкрито.'
+                : `Варто звернути увагу на: ${missed.join(', ') || currentStep.subtopic}.`,
+            evaluatedSkillId: currentStep.skillId,
+            evaluatedSkillName: currentStep.skillName,
+            flagMove
+          }
+        }));
+
+        setLiveTranscript('');
+        transcriptRef.current = '';
+        setUsedHint(false);
+        setShowHintBox(false);
+        setWaitSeconds(0);
+        speakRecruiterText(recruiterReply, meetState.language);
+      } finally {
+        setIsSending(false);
+      }
+      return;
+    }
+
     try {
       const data = await apiFetch('/api/meet/turn', {
         method: 'POST',
@@ -412,6 +658,36 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     setIsRecording(false);
 
     if (!meetState?.sessionId) return;
+
+    if (meetState.isLocalFallback) {
+      const evals = meetState.evaluations || [];
+      const technicalAccuracy =
+        evals.length > 0
+          ? Math.round(evals.reduce((a, e) => a + e.scoreRatio * 100, 0) / evals.length)
+          : 0;
+      const communicationScore =
+        evals.length > 0
+          ? Math.round(evals.reduce((a, e) => a + e.communicationScore, 0) / evals.length)
+          : 0;
+      const overallScore = Math.round(technicalAccuracy * 0.65 + communicationScore * 0.35);
+      setMeetSummary({
+        sessionId: meetState.sessionId,
+        vacancyTitle: meetState.vacancyTitle,
+        language: meetState.language,
+        turnsCount: evals.length,
+        technicalAccuracy,
+        communicationScore,
+        overallScore,
+        strengths: evals.flatMap((e) => (e.mentionedConcepts || []).map((c) => `${e.skillName}: ${c}`)).slice(0, 6),
+        roadmapAdditions: evals.flatMap((e) => (e.missedConcepts || []).map((c) => `${e.skillName}: ${c}`)).slice(0, 6),
+        verdict:
+          overallScore >= 75
+            ? `Сильний виступ (${overallScore}%)! Ви впевнено пояснюєте рішення та працюєте в пошареному вікні коду.`
+            : `Хороше тренування (${overallScore}%). Опрацюйте пропущені концепти у Roadmap для ще кращого результату.`
+      });
+      return;
+    }
+
     setIsSending(true);
     try {
       const data = await apiFetch('/api/meet/finish', {
