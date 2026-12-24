@@ -698,6 +698,7 @@ app.post('/api/meet/turn', requireAuth, async (req, res) => {
   const {
     sessionId,
     transcript = '',
+    codeAnswer = '',
     audioBase64 = null,
     audioMimeType = 'audio/webm',
     usedHint = false
@@ -714,6 +715,7 @@ app.post('/api/meet/turn', requireAuth, async (req, res) => {
   const turnOutcome = await processMeetTurn({
     session,
     transcript,
+    codeAnswer,
     audioBase64,
     audioMimeType,
     usedHint
@@ -752,7 +754,7 @@ app.post('/api/meet/turn', requireAuth, async (req, res) => {
     currentMastery: evaluatedBefore.effectiveMasteryScore,
     scoreRatio: turnOutcome.scoreRatio,
     difficulty: 2,
-    questionType: 'theory',
+    questionType: turnOutcome.evaluatedType === 'coding' ? 'coding' : 'theory',
     usedHint,
     mode: 'full_interview'
   });
@@ -765,7 +767,11 @@ app.post('/api/meet/turn', requireAuth, async (req, res) => {
   userSkill.lastPracticedAt = simulatedNowIso;
 
   if (turnOutcome.scoreRatio >= 0.65) {
-    userSkill.passedTheory = true;
+    if (turnOutcome.evaluatedType === 'coding') {
+      userSkill.passedCoding = true;
+    } else {
+      userSkill.passedTheory = true;
+    }
     userSkill.knowledgeGaps = (userSkill.knowledgeGaps || []).filter(
       (g) => g !== turnOutcome.evaluatedSubtopic
     );

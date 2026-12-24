@@ -26,12 +26,19 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
   const isEn = language === 'en';
   const reqSkillIds = (vacancy?.requiredSkills || []).map((s) => s.skillId);
 
-  // Формуємо план 4 питань під обрану вакансію (пріоритет: theory + coding + english_test)
+  // Формуємо план 4 питань під обрану вакансію: 1 теорія -> 1 практичне техзавдання (пошарений екран!) -> решта
   const vacancyQuestions = questions.filter((q) => reqSkillIds.includes(q.skillId));
+  const theoryPool = vacancyQuestions.filter((q) => q.type === 'theory');
+  const codingPool = vacancyQuestions.filter((q) => q.type === 'coding');
+  const fallbackCoding = questions.filter((q) => q.type === 'coding');
+  const testPool = vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test');
+
   const preferredOrder = [
-    ...vacancyQuestions.filter((q) => q.type === 'theory'),
-    ...vacancyQuestions.filter((q) => q.type === 'coding'),
-    ...vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test')
+    ...(theoryPool.slice(0, 1)),
+    ...(codingPool.length > 0 ? codingPool.slice(0, 1) : fallbackCoding.slice(0, 1)),
+    ...(theoryPool.slice(1)),
+    ...(codingPool.slice(1)),
+    ...testPool
   ];
 
   // Залишаємо унікальні питання (максимум 4 кроки на один комфортний міт)
@@ -43,12 +50,14 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
       const skillMeta = skillsCatalog.find((s) => s.id === q.skillId);
       plan.push({
         questionId: q.id,
+        type: q.type || 'theory',
         skillId: q.skillId,
         skillName: skillMeta?.name || q.skillId,
         title: q.title,
         prompt: q.prompt,
         hint: q.hint,
         subtopic: q.subtopic,
+        starterCode: q.starterCode || '',
         expectedConcepts: q.expectedConcepts || [],
         referenceSolution: q.referenceSolution || ''
       });
@@ -61,12 +70,14 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
     const q = questions[0];
     plan.push({
       questionId: q.id,
+      type: q.type || 'theory',
       skillId: q.skillId,
       skillName: skillsCatalog.find((s) => s.id === q.skillId)?.name || q.skillId,
       title: q.title,
       prompt: q.prompt,
       hint: q.hint,
       subtopic: q.subtopic,
+      starterCode: q.starterCode || '',
       expectedConcepts: q.expectedConcepts || [],
       referenceSolution: q.referenceSolution || ''
     });
@@ -113,6 +124,7 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
 export async function processMeetTurn({
   session,
   transcript = '',
+  codeAnswer = '',
   audioBase64 = null,
   audioMimeType = 'audio/webm',
   usedHint = false
@@ -122,11 +134,13 @@ export async function processMeetTurn({
   const nextStepIndex = session.currentStepIndex + 1;
   const nextItem = session.plan[nextStepIndex] || null;
   const shouldAskFollowUp = !session.followUpUsedOnStep;
+  const cleanCode = String(codeAnswer || '').trim();
+  const combinedTextForEval = [String(transcript || '').trim(), cleanCode].filter(Boolean).join('\n\n');
 
   const model = getGeminiMeetModel();
   let result = null;
 
-  if (model && (audioBase64 || String(transcript).trim().length > 0)) {
+  if (model && (audioBase64 || combinedTextForEval.length > 0)) {
     try {
       const langInstruction = isEn
         ? 'Respond strictly in natural, friendly professional English.'
@@ -135,19 +149,23 @@ export async function processMeetTurn({
       const promptText = `You are ${session.recruiterName} conducting a live voice technical interview for "${session.vacancyTitle}" at ${session.company}.
 ${langInstruction}
 
-Current topic: "${currentItem.title}" (Skill: ${currentItem.skillName}, Subtopic: ${currentItem.subtopic})
+Current topic: "${currentItem.title}" (Type: ${currentItem.type}, Skill: ${currentItem.skillName}, Subtopic: ${currentItem.subtopic})
 Current question asked: "${currentItem.prompt}"
 Expected engineering concepts: ${JSON.stringify(currentItem.expectedConcepts)}
 Reference answer: "${currentItem.referenceSolution}"
-Candidate text transcript (may be empty if audio is attached): "${String(transcript || '').trim()}"
-Next planned topic (if moving on): ${nextItem ? `"${nextItem.skillName}: ${nextItem.prompt}"` : 'NONE (wrap up the interview warmly)'}
+Candidate spoken transcript (may be empty if audio is attached): "${String(transcript || '').trim()}"
+Candidate written code in shared screen window (if any):
+"""
+${cleanCode}
+"""
+Next planned topic (if moving on): ${nextItem ? `"${nextItem.type === 'coding' ? '[LIVE CODING SCREEN SHARE] ' : ''}${nextItem.skillName}: ${nextItem.prompt}"` : 'NONE (wrap up the interview warmly)'}
 Can ask 1 brief follow-up on current topic if candidate missed important concepts: ${shouldAskFollowUp ? 'YES' : 'NO, move to next planned topic or wrap up'}.
 
 Tasks:
-1. If audio is provided, transcribe what the candidate said accurately into "candidateTranscript" (preserving technical terms). Otherwise echo the provided text transcript.
-2. Evaluate technical accuracy ("scoreRatio" from 0.0 to 1.0) and verbal communication clarity ("communicationScore" from 40 to 100).
+1. If audio is provided, transcribe what the candidate said accurately into "candidateTranscript" (preserving technical terms). Otherwise echo the provided text transcript (or summarize that code was submitted).
+2. Evaluate technical accuracy across BOTH explanation and written code ("scoreRatio" from 0.0 to 1.0) and verbal communication clarity ("communicationScore" from 40 to 100).
 3. Identify which concepts from expectedConcepts were covered ("mentionedConcepts") and missed ("missedConcepts").
-4. Write a concise, natural spoken "recruiterReply" (2-4 sentences max, suitable for Text-to-Speech) reacting to the candidate's answer and either asking a clarifying follow-up ("askedFollowUp": true) OR moving smoothly to the next topic ("askedFollowUp": false).
+4. Write a concise, natural spoken "recruiterReply" (2-4 sentences max, suitable for Text-to-Speech) reacting to the candidate's answer and either asking a clarifying follow-up ("askedFollowUp": true) OR moving smoothly to the next topic ("askedFollowUp": false; if the next topic is coding, mention that you are sharing your coding screen so they can write code right in the window!).
 
 Return STRICT JSON:
 {
@@ -195,7 +213,7 @@ Return STRICT JSON:
   // Fallback-обробка (якщо немає ключа Gemini або помилка мережі)
   if (!result) {
     const fallbackText =
-      String(transcript || '').trim() ||
+      combinedTextForEval ||
       (audioBase64
         ? isEn
           ? '(Voice recording received — configure GEMINI_API_KEY for audio transcription)'
@@ -220,17 +238,31 @@ Return STRICT JSON:
         ? `Thanks for sharing! You touched on good points. Could you clarify a bit more about ${missingFocus} in this context?`
         : `Дякую за відповідь! Ви добре окреслили базу. А можете трохи детальніше уточнити про ${missingFocus} у цьому контексті?`;
     } else if (nextItem) {
-      recruiterReply = isEn
-        ? `Got it, thanks! Let's move on to ${nextItem.skillName}. ${nextItem.prompt}`
-        : `Зрозуміло, дякую! Рухаємося далі до скіла «${nextItem.skillName}». ${nextItem.prompt}`;
+      if (nextItem.type === 'coding') {
+        recruiterReply = isEn
+          ? `Great, thanks! Now I'm sharing a live coding window on screen for ${nextItem.skillName}. Feel free to write your solution right there and explain your approach: ${nextItem.prompt}`
+          : `Добре, дякую! Зараз я поширю вікно редактора коду для практичного завдання зі скіла «${nextItem.skillName}». Можете писати рішення прямо у спільному вікні й коментувати хід думок: ${nextItem.prompt}`;
+      } else {
+        recruiterReply = isEn
+          ? `Got it, thanks! Let's move on to ${nextItem.skillName}. ${nextItem.prompt}`
+          : `Зрозуміло, дякую! Рухаємося далі до скіла «${nextItem.skillName}». ${nextItem.prompt}`;
+      }
     } else {
       recruiterReply = isEn
         ? `Thank you so much for this great conversation! We covered all planned topics. Press "Finish Call" to view your detailed interview summary and skill updates.`
         : `Щиро дякую за класну розмову! Ми пройшли всі заплановані теми. Натисніть «Завершити дзвінок», щоб переглянути підсумковий фідбек і оновлення ваших скілів.`;
     }
 
+    const displayTranscript =
+      String(transcript || '').trim() ||
+      (cleanCode
+        ? isEn
+          ? '[Submitted code solution in shared window]'
+          : '[Надіслано код у спільному вікні]'
+        : fallbackText || (isEn ? '(No speech detected)' : '(Відповідь порожня)'));
+
     result = {
-      candidateTranscript: fallbackText || (isEn ? '(No speech detected)' : '(Відповідь порожня)'),
+      candidateTranscript: displayTranscript,
       scoreRatio: evalRes.scoreRatio,
       communicationScore: Math.round(commScore),
       mentionedConcepts: evalRes.mentionedConcepts,
@@ -289,6 +321,7 @@ Return STRICT JSON:
 
   return {
     ...result,
+    evaluatedType: currentItem.type || 'theory',
     evaluatedSkillId: currentItem.skillId,
     evaluatedSkillName: currentItem.skillName,
     evaluatedSubtopic: currentItem.subtopic,
