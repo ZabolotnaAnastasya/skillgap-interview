@@ -58,6 +58,9 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const transcriptRef = useRef('');
+  const utteranceRef = useRef(null);
+  const speakTimerRef = useRef(null);
+  const ttsMutedRef = useRef(false);
 
   const isCallActive = Boolean(meetState && !meetSummary);
   const isCodingStep = meetState?.activeStep?.type === 'coding';
@@ -100,35 +103,89 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     };
   }, []);
 
+  // Синхронізуємо mute-стан для асинхронних колбеків TTS
+  useEffect(() => {
+    ttsMutedRef.current = ttsMuted;
+  }, [ttsMuted]);
+
   // ========================== TTS (Озвучка рекрутера) ==========================
   const stopSpeechSynthesis = () => {
+    if (speakTimerRef.current) {
+      clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    utteranceRef.current = null;
     setIsSpeaking(false);
   };
 
-  const speakRecruiterText = (text, langCode = language) => {
-    if (ttsMuted || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  // Розблоковує Web Speech API синхронно під час кліку на телефоні (iOS Safari / Android Chrome)
+  const unlockSpeechSynthesis = () => {
+    if (ttsMutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return;
     }
     try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = langCode === 'en' ? 'en-US' : 'uk-UA';
-      utterance.rate = 1.0;
+      window.speechSynthesis.resume();
+      const primer = new SpeechSynthesisUtterance(' ');
+      primer.volume = 0;
+      primer.rate = 10;
+      window.speechSynthesis.speak(primer);
+    } catch {
+      // ignore
+    }
+  };
 
-      const voices = window.speechSynthesis.getVoices();
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith(langCode === 'en' ? 'en' : 'uk')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en'));
-      if (matchedVoice) utterance.voice = matchedVoice;
+  const speakRecruiterText = (text, langCode = language) => {
+    if (
+      ttsMutedRef.current ||
+      !text ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      if (speakTimerRef.current) {
+        clearTimeout(speakTimerRef.current);
+      }
+      synth.cancel();
 
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      // Затримка 80мс після cancel() вирішує відомий баг Chrome/Safari, де speak() мовчки ігнорується
+      speakTimerRef.current = setTimeout(() => {
+        if (ttsMutedRef.current) return;
+        const cleanText = String(text).replace(/[*_`#]/g, '').trim();
+        const utterance = new SpeechSynthesisUtterance(cleanText);
+        const isEn = langCode === 'en';
+        utterance.lang = isEn ? 'en-US' : 'uk-UA';
+        utterance.rate = 1.0;
 
-      window.speechSynthesis.speak(utterance);
+        // ВАЖЛИВО: для української мови підбираємо ТІЛЬКИ uk-голос (ніколи не підставляємо en-голос на кирилицю!)
+        const voices = synth.getVoices() || [];
+        const matchedVoice = isEn
+          ? voices.find((v) => v.lang.toLowerCase().startsWith('en'))
+          : voices.find((v) => v.lang.toLowerCase().startsWith('uk'));
+        if (matchedVoice) {
+          utterance.voice = matchedVoice;
+        }
+
+        utterance.onstart = () => setIsSpeaking(true);
+        utterance.onend = () => {
+          utteranceRef.current = null;
+          setIsSpeaking(false);
+        };
+        utterance.onerror = () => {
+          utteranceRef.current = null;
+          setIsSpeaking(false);
+        };
+
+        // Тримаємо посилання в ref, щоб GC браузера не обірвав озвучку
+        utteranceRef.current = utterance;
+        synth.resume();
+        synth.speak(utterance);
+      }, 80);
     } catch {
       setIsSpeaking(false);
     }
@@ -257,6 +314,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   };
 
   const stopRecordingAndSend = async () => {
+    unlockSpeechSynthesis();
     setIsRecording(false);
     if (recognitionRef.current) {
       try {
@@ -406,6 +464,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
   // ========================== API-взаємодія міту ==========================
   const handleStartCall = async () => {
+    unlockSpeechSynthesis();
     setMicError(null);
     setMeetSummary(null);
     setCallSeconds(0);
@@ -466,6 +525,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       return;
     }
 
+    unlockSpeechSynthesis();
     setIsSending(true);
     setMicError(null);
 
