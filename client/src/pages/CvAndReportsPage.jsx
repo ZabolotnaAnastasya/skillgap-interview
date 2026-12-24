@@ -34,63 +34,42 @@ export default function CvAndReportsPage({ appData }) {
   };
 
   return (
-    <div>
+    <div style={{ width: '100%', maxWidth: '100%' }}>
       {/* Заголовок та кнопки експорту / друку */}
-      <div className="glass-card no-print" style={{ marginBottom: '24px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '16px'
-          }}
-        >
-          <div>
+      <div className="glass-card no-print" style={{ marginBottom: '20px' }}>
+        <div className="page-header-row">
+          <div style={{ minWidth: 0, flex: '1 1 260px' }}>
             <span className="skill-category-tag">Резюме та звітність</span>
             <h1 style={{ margin: '4px 0 6px', fontSize: '1.55rem', color: 'var(--heading-color)' }}>
               Генератор CV та Звіт скілів
             </h1>
-            <p style={{ margin: 0, color: 'var(--slate-700)', maxWidth: '680px', fontSize: '0.9rem' }}>
+            <p style={{ margin: 0, color: 'var(--slate-700)', maxWidth: '100%', fontSize: '0.9rem' }}>
               Рекомендації для резюме та автоматично сформоване CV на основі ваших підтверджених навичок.
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="inline-action-row" style={{ gap: '10px' }}>
             <button type="button" className="btn-primary" onClick={() => window.print()}>
-              🖨️ Друк / Зберегти CV та Звіт у PDF
+              🖨️ Друк / PDF
             </button>
             <button type="button" className="btn-secondary" onClick={handleDownloadJson}>
-              📥 Завантажити JSON-профіль
+              📥 JSON-профіль
             </button>
           </div>
         </div>
       </div>
 
-      <div className="grid-2" style={{ alignItems: 'start', marginBottom: '24px' }}>
+      <div className="grid-2" style={{ alignItems: 'start', marginBottom: '20px' }}>
         {/* Ліва колонка: Рекомендації для покращення CV */}
         <div className="glass-card no-print">
-          <h3 style={{ margin: '0 0 14px', color: 'var(--sky-900)' }}>
+          <h3 style={{ margin: '0 0 14px', color: 'var(--heading-color)' }}>
             💡 Персональні рекомендації для написання CV
           </h3>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
             {recommendations.map((rec, index) => (
-              <div
-                key={index}
-                style={{
-                  background:
-                    rec.type === 'warning'
-                      ? 'var(--amber-100)'
-                      : rec.type === 'strength'
-                      ? 'var(--emerald-100)'
-                      : 'var(--sky-50)',
-                  border: '1px solid var(--sky-200)',
-                  borderRadius: '14px',
-                  padding: '14px 16px'
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--slate-900)', marginBottom: '4px' }}>
+              <div key={index} className={`cv-rec-card rec-${rec.type || 'structure'}`}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--heading-color)', marginBottom: '4px' }}>
                   {rec.type === 'strength' && '✅ '}
                   {rec.type === 'warning' && '🔄 '}
                   {rec.type === 'ats_keyword' && '🎯 '}
@@ -102,8 +81,8 @@ export default function CvAndReportsPage({ appData }) {
             ))}
           </div>
 
-          <div style={{ marginTop: '18px' }}>
-            <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--sky-900)' }}>
+          <div style={{ marginTop: '18px', width: '100%' }}>
+            <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--heading-color)' }}>
               Відредагувати Summary для CV перед друком (опціонально):
             </label>
             <textarea
@@ -120,32 +99,30 @@ export default function CvAndReportsPage({ appData }) {
         {/* Права колонка: Згенерована базова версія CV (Друкована форма #1) */}
         <div className="glass-card glass-card-strong">
           <div
+            className="page-header-row"
             style={{
               borderBottom: '2px solid var(--sky-500)',
               paddingBottom: '14px',
               marginBottom: '16px',
-              display: 'flex',
-              justifyContent: 'space-between',
               alignItems: 'flex-start',
-              flexWrap: 'wrap',
               gap: '10px'
             }}
           >
-            <div>
+            <div style={{ minWidth: 0, flex: '1 1 200px' }}>
               <span className="skill-category-tag">GENERATED CURRICULUM VITAE (CV)</span>
-              <h2 style={{ margin: '4px 0', fontSize: '1.55rem', color: 'var(--sky-900)' }}>
+              <h2 style={{ margin: '4px 0', fontSize: '1.45rem', color: 'var(--heading-color)' }}>
                 {generatedCv.fullName}
               </h2>
-              <div style={{ fontWeight: 700, color: 'var(--sky-700)', fontSize: '0.98rem' }}>
+              <div style={{ fontWeight: 700, color: 'var(--sky-700)', fontSize: '0.95rem' }}>
                 {generatedCv.targetHeadline}
               </div>
-              <div style={{ fontSize: '0.84rem', color: 'var(--slate-500)', marginTop: '3px' }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--slate-500)', marginTop: '3px', wordBreak: 'break-word' }}>
                 📧 {generatedCv.email} • 🌐 English: {generatedCv.englishLevel}
               </div>
             </div>
 
             {generatedCv.matchScoreWithTarget !== null && (
-              <div className="status-pill verified" style={{ fontSize: '0.82rem' }}>
+              <div className="status-pill verified" style={{ fontSize: '0.8rem' }}>
                 SkyPrep Verified • Match {generatedCv.matchScoreWithTarget}%
               </div>
             )}
@@ -153,22 +130,22 @@ export default function CvAndReportsPage({ appData }) {
 
           {/* Summary */}
           <div style={{ marginBottom: '16px' }}>
-            <h4 style={{ margin: '0 0 6px', fontSize: '0.86rem', textTransform: 'uppercase', color: 'var(--sky-800)' }}>
+            <h4 style={{ margin: '0 0 6px', fontSize: '0.84rem', textTransform: 'uppercase', color: 'var(--sky-700)' }}>
               Professional Summary
             </h4>
-            <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--slate-900)' }}>
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-main)' }}>
               {customSummary || generatedCv.summary}
             </p>
           </div>
 
           {/* Верифіковані навички */}
           <div style={{ marginBottom: '16px' }}>
-            <h4 style={{ margin: '0 0 8px', fontSize: '0.86rem', textTransform: 'uppercase', color: 'var(--sky-800)' }}>
-              Підтверджені технічні навички (Verified on Technical Simulation ≥75%)
+            <h4 style={{ margin: '0 0 8px', fontSize: '0.84rem', textTransform: 'uppercase', color: 'var(--sky-700)' }}>
+              Підтверджені технічні навички (≥75%)
             </h4>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
               {(generatedCv.verifiedCompetencies || []).map((vc) => (
-                <span key={vc.name} className="status-pill verified" style={{ fontSize: '0.82rem' }}>
+                <span key={vc.name} className="status-pill verified" style={{ fontSize: '0.8rem' }}>
                   ✅ {vc.name} ({vc.score}%)
                 </span>
               ))}
@@ -178,12 +155,12 @@ export default function CvAndReportsPage({ appData }) {
           {/* Додаткові навички в процесі освоєння */}
           {(generatedCv.inProgressCompetencies || []).length > 0 && (
             <div style={{ marginBottom: '16px' }}>
-              <h4 style={{ margin: '0 0 8px', fontSize: '0.86rem', textTransform: 'uppercase', color: 'var(--sky-800)' }}>
-                Додатковий технічний стек (Additional / In Progress)
+              <h4 style={{ margin: '0 0 8px', fontSize: '0.84rem', textTransform: 'uppercase', color: 'var(--sky-700)' }}>
+                Додатковий технічний стек
               </h4>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
                 {(generatedCv.inProgressCompetencies || []).map((ic) => (
-                  <span key={ic.name} className="status-pill claimed" style={{ fontSize: '0.8rem' }}>
+                  <span key={ic.name} className="status-pill claimed" style={{ fontSize: '0.78rem' }}>
                     {ic.name} ({ic.score}% — {ic.statusLabel})
                   </span>
                 ))}
@@ -193,18 +170,18 @@ export default function CvAndReportsPage({ appData }) {
 
           {/* Профільний проєктний досвід */}
           <div>
-            <h4 style={{ margin: '0 0 8px', fontSize: '0.86rem', textTransform: 'uppercase', color: 'var(--sky-800)' }}>
+            <h4 style={{ margin: '0 0 8px', fontSize: '0.84rem', textTransform: 'uppercase', color: 'var(--sky-700)' }}>
               Ключовий інженерний досвід та проєкти
             </h4>
             {(generatedCv.suggestedProjectsSection || []).map((proj, i) => (
               <div key={i} style={{ marginBottom: '10px' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--slate-900)' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--heading-color)' }}>
                   {proj.title}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--sky-700)', fontWeight: 600, marginBottom: '4px' }}>
                   Стек: {proj.techStack}
                 </div>
-                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.86rem', color: 'var(--slate-700)' }}>
+                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.85rem', color: 'var(--slate-700)' }}>
                   {(proj.bullets || []).map((b, j) => (
                     <li key={j} style={{ marginBottom: '3px' }}>
                       {b}
@@ -219,18 +196,17 @@ export default function CvAndReportsPage({ appData }) {
 
       {/* Нижній блок: Офіційна звітна форма підтверджених скілів із флажками (Місце #5 <SkillFlagCard />) */}
       <div className="glass-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-          <div>
-            <h3 style={{ margin: 0, color: 'var(--sky-900)' }}>
+        <div className="page-header-row" style={{ marginBottom: '14px' }}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
               📊 Офіційний звіт-сертифікат технічних компетенцій кандидата
             </h3>
             <p style={{ margin: '3px 0 0', fontSize: '0.82rem', color: 'var(--slate-500)' }}>
-              Звітна форма системи адаптивного тренування станом на {new Date().toLocaleDateString('uk-UA')} • Верифіковано скілів: {verifiedSkills.length} із {userSkills.length}
+              Станом на {new Date().toLocaleDateString('uk-UA')} • Верифіковано скілів: {verifiedSkills.length} із {userSkills.length}
             </p>
           </div>
         </div>
 
-        {/* Перевикористання <SkillFlagCard /> — Місце #5 */}
         <div className="grid-3">
           {userSkills.map((sk) => (
             <SkillFlagCard
