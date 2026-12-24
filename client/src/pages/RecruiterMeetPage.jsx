@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import RecruiterAvatar from '../components/RecruiterAvatar.jsx';
 import { apiFetch } from '../services/api.js';
 
 function formatTimer(totalSec) {
@@ -20,6 +21,16 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [meetState, setMeetState] = useState(null);
   const [meetSummary, setMeetSummary] = useState(null);
   const [callSeconds, setCallSeconds] = useState(0);
+
+  // Динамічні емоції геометричного рекрутера
+  // frownLevel: 0 (нейтральні брови) -> 1 (сильно скошені насуплені брови через промахи)
+  // waitSeconds: час очікування відповіді -> після 12 сек вмикається усмішка морального тиску
+  const [frownLevel, setFrownLevel] = useState(0);
+  const [waitSeconds, setWaitSeconds] = useState(0);
+
+  // Пошарений екран для кодингу (як у Google Meet Screen Share)
+  const [manualScreenShare, setManualScreenShare] = useState(false);
+  const [sharedCode, setSharedCode] = useState('');
 
   // Стан STT / TTS / камери
   const [isRecording, setIsRecording] = useState(false);
@@ -42,22 +53,38 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const transcriptRef = useRef('');
 
   const isCallActive = Boolean(meetState && !meetSummary);
+  const isCodingStep = meetState?.activeStep?.type === 'coding';
+  const showSharedScreen = isCodingStep || manualScreenShare;
 
-  // Таймер дзвінка
+  // Загальний таймер дзвінка
   useEffect(() => {
     if (!isCallActive) return;
     const id = setInterval(() => setCallSeconds((s) => s + 1), 1000);
     return () => clearInterval(id);
   }, [isCallActive]);
 
+  // Таймер очікування відповіді (запускає усмішку морального тиску, якщо довго мовчиш / думаєш)
+  useEffect(() => {
+    if (!isCallActive || isSpeaking || isSending) return;
+    const id = setInterval(() => setWaitSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [isCallActive, isSpeaking, isSending]);
+
+  // Підставляємо starterCode при переході на практичне кодинг-завдання
+  useEffect(() => {
+    if (meetState?.activeStep?.type === 'coding') {
+      setSharedCode(meetState.activeStep.starterCode || '// Напишіть рішення тут\n');
+    }
+  }, [meetState?.activeStep?.questionId]);
+
   // Прив'язка потоку вебкамери до <video>
   useEffect(() => {
     if (cameraOn && videoRef.current && camStreamRef.current) {
       videoRef.current.srcObject = camStreamRef.current;
     }
-  }, [cameraOn, isCallActive]);
+  }, [cameraOn, isCallActive, showSharedScreen]);
 
-  // Прибирання всіх ресурсів (камера, мікрофон, TTS) при виході зі сторінки
+  // Очищення ресурсів при виході зі сторінки
   useEffect(() => {
     return () => {
       stopSpeechSynthesis();
@@ -81,8 +108,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      const targetLang = langCode === 'en' ? 'en-US' : 'uk-UA';
-      utterance.lang = targetLang;
+      utterance.lang = langCode === 'en' ? 'en-US' : 'uk-UA';
       utterance.rate = 1.0;
 
       const voices = window.speechSynthesis.getVoices();
@@ -154,7 +180,6 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     audioChunksRef.current = [];
     transcriptRef.current = liveTranscript;
 
-    // 1. Запускаємо браузерний SpeechRecognition для живих субтитрів
     const SpeechRecognitionAPI =
       typeof window !== 'undefined' &&
       (window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -181,9 +206,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
           transcriptRef.current = combined;
           setLiveTranscript(combined);
         };
-        recognition.onerror = () => {
-          // Якщо браузерний STT дав збій — аудіо все одно записується через MediaRecorder для Gemini
-        };
+        recognition.onerror = () => {};
         recognition.start();
         recognitionRef.current = recognition;
       } catch {
@@ -191,7 +214,6 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       }
     }
 
-    // 2. Запускаємо MediaRecorder для нативного розпізнавання голосу через Gemini на бекенді
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== 'undefined') {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -215,7 +237,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         setIsRecording(true);
       } catch {
         if (!recognitionRef.current) {
-          setMicError('Не вдалося отримати доступ до мікрофона — ви можете написати відповідь текстом нижче.');
+          setMicError('Не вдалося отримати доступ до мікрофона — введіть відповідь текстом або у вікні коду.');
         } else {
           setIsRecording(true);
         }
@@ -252,7 +274,6 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       mediaRecorderRef.current = null;
       stopMicHardware();
 
-      // Конвертуємо аудіо у base64 для Gemini (якщо файл <= 4MB)
       let audioBase64 = null;
       let audioMimeType = audioBlob.type || 'audio/webm';
       if (audioBlob.size > 500 && audioBlob.size < 4 * 1024 * 1024) {
@@ -268,13 +289,18 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
       await sendCandidateAnswer({
         transcript: transcriptRef.current || liveTranscript,
+        codeAnswer: showSharedScreen ? sharedCode : '',
         audioBase64,
         audioMimeType: audioMimeType.split(';')[0]
       });
     } else {
       stopMicHardware();
-      if ((transcriptRef.current || liveTranscript).trim()) {
-        await sendCandidateAnswer({ transcript: transcriptRef.current || liveTranscript });
+      const textToSend = (transcriptRef.current || liveTranscript).trim();
+      if (textToSend || (showSharedScreen && sharedCode.trim())) {
+        await sendCandidateAnswer({
+          transcript: textToSend,
+          codeAnswer: showSharedScreen ? sharedCode : ''
+        });
       }
     }
   };
@@ -284,6 +310,9 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     setMicError(null);
     setMeetSummary(null);
     setCallSeconds(0);
+    setWaitSeconds(0);
+    setFrownLevel(0);
+    setManualScreenShare(false);
     setUsedHint(false);
     setShowHintBox(false);
     setLiveTranscript('');
@@ -299,6 +328,9 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         })
       });
       setMeetState(data);
+      if (data.activeStep?.type === 'coding') {
+        setSharedCode(data.activeStep.starterCode || '');
+      }
       const firstMsg = data.messages?.[0]?.text;
       if (firstMsg) {
         speakRecruiterText(firstMsg, data.language);
@@ -312,12 +344,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
   const sendCandidateAnswer = async ({
     transcript = liveTranscript,
+    codeAnswer = showSharedScreen ? sharedCode : '',
     audioBase64 = null,
     audioMimeType = 'audio/webm'
   }) => {
     if (!meetState?.sessionId) return;
-    if (!audioBase64 && !String(transcript || '').trim()) {
-      setMicError('Скажіть або введіть відповідь перед відправкою.');
+    if (!audioBase64 && !String(transcript || '').trim() && !String(codeAnswer || '').trim()) {
+      setMicError('Скажіть відповідь, введіть пояснення або напишіть код у спільному вікні.');
       return;
     }
 
@@ -329,6 +362,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         body: JSON.stringify({
           sessionId: meetState.sessionId,
           transcript: String(transcript || '').trim(),
+          codeAnswer: String(codeAnswer || '').trim(),
           audioBase64,
           audioMimeType,
           usedHint
@@ -340,6 +374,25 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       transcriptRef.current = '';
       setUsedHint(false);
       setShowHintBox(false);
+      setWaitSeconds(0); // Скидаємо таймер морального тиску після відповіді
+
+      // Оновлюємо насупленість брів рекрутера залежно від точності та промахів:
+      // Чим більше промахів — тим сильніше брови скошені; чим кращі відповіді — тим нейтральніші (0)
+      const turn = data.meetState?.lastTurn;
+      if (turn) {
+        const score = Number(turn.scoreRatio ?? 0.5);
+        const missedCount = (turn.missedConcepts || []).length;
+        setFrownLevel((prev) => {
+          if (score >= 0.78 && missedCount <= 1) {
+            return Math.max(0, Number((prev - 0.34).toFixed(2)));
+          }
+          if (score >= 0.6) {
+            return Math.max(0, Math.min(1, Number((prev + 0.08 * missedCount - 0.12).toFixed(2))));
+          }
+          const penalty = 0.28 + Math.min(0.24, missedCount * 0.08);
+          return Math.min(1, Number((prev + penalty).toFixed(2)));
+        });
+      }
 
       const replyText = data.meetState?.lastTurn?.recruiterReply;
       if (replyText) {
@@ -407,18 +460,104 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     .slice(0, 2)
     .toUpperCase();
 
+  // Статус емоції рекрутера на плитці
+  const recruiterMoodLabel = isSpeaking
+    ? '🔊 Говорить...'
+    : isSending
+    ? '🤔 Аналізує відповідь...'
+    : waitSeconds >= 14
+    ? `😏 Очікує відповідь (${waitSeconds}с)...`
+    : frownLevel >= 0.55
+    ? '🤨 Супиться (є прогалини)'
+    : '🎧 Уважно слухає';
+
+  const recruiterTile = (
+    <div
+      className={`meet-video-tile recruiter-tile ${isSpeaking ? 'speaking' : ''} ${
+        showSharedScreen ? 'compact-tile' : ''
+      }`}
+    >
+      <div className="meet-tile-badge">{recruiterMoodLabel}</div>
+
+      <RecruiterAvatar
+        frownLevel={frownLevel}
+        waitSeconds={waitSeconds}
+        isSpeaking={isSpeaking}
+        compact={showSharedScreen}
+      />
+
+      <div className={`meet-sound-wave ${isSpeaking ? 'active' : ''}`} aria-hidden="true">
+        <span />
+        <span />
+        <span />
+        <span />
+        <span />
+      </div>
+
+      <div className="meet-tile-footer">
+        <span className="meet-participant-name">{meetState?.recruiterName}</span>
+        {latestRecruiterMessage && (
+          <button
+            type="button"
+            className="meet-mini-btn"
+            onClick={() => speakRecruiterText(latestRecruiterMessage.text, meetState.language)}
+            title="Повторити питання голосом"
+          >
+            🔁
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const candidateTile = (
+    <div
+      className={`meet-video-tile candidate-tile ${isRecording ? 'recording' : ''} ${
+        showSharedScreen ? 'compact-tile' : ''
+      }`}
+    >
+      <div className="meet-tile-badge">
+        {isRecording ? '🔴 Говориш (STT)...' : cameraOn ? '📷 Камера' : '🎙️ Ти'}
+      </div>
+
+      {cameraOn ? (
+        <video ref={videoRef} autoPlay playsInline muted className="meet-live-video" />
+      ) : (
+        <>
+          <div className={`meet-avatar-circle candidate ${showSharedScreen ? 'small' : ''}`}>
+            {initials}
+          </div>
+          <div className={`meet-sound-wave candidate-wave ${isRecording ? 'active' : ''}`} aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+        </>
+      )}
+
+      <div className="meet-tile-footer">
+        <span className="meet-participant-name">{user?.name} (Ви)</span>
+        <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
+          {isRecording ? 'Мікрофон ON' : 'Пауза'}
+        </span>
+      </div>
+    </div>
+  );
+
   return (
-    <div>
+    <div style={{ width: '100%', maxWidth: '100%' }}>
       {/* Шапка сторінки «Міт із рекрутером» */}
-      <div className="glass-card" style={{ marginBottom: '20px' }}>
+      <div className="glass-card" style={{ marginBottom: '18px' }}>
         <div className="page-header-row">
-          <div>
-            <span className="skill-category-tag">🎥 Голосовий AI-дзвінок • STT + TTS + Gemini</span>
+          <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+            <span className="skill-category-tag">🎥 Голосовий AI-дзвінок • Google Meet Mode</span>
             <h1 style={{ margin: '4px 0 6px', fontSize: '1.55rem', color: 'var(--heading-color)' }}>
               Міт із технічним рекрутером
             </h1>
             <p style={{ margin: 0, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-              Реалістична симуляція співбесіди голосом: рекрутер озвучує питання, слухає твою відповідь, ставить уточнення та одразу оновлює флажки скілів.
+              Рекрутер реагує на відповіді й затримки в реальному часі, а для практичних задач шарить спільне вікно коду.
             </p>
           </div>
 
@@ -443,7 +582,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                   style={{ padding: '8px 12px' }}
                   onClick={() => setLanguage('uk')}
                 >
-                  🇺🇦 Українська
+                  🇺🇦 Укр
                 </button>
                 <button
                   type="button"
@@ -451,7 +590,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                   style={{ padding: '8px 12px' }}
                   onClick={() => setLanguage('en')}
                 >
-                  🇬🇧 IT English
+                  🇬🇧 English
                 </button>
               </div>
             </div>
@@ -461,13 +600,15 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
       {/* СТАН 1: ЛОБІ ПЕРЕД ДЗВІНКОМ */}
       {!meetState && !meetSummary && (
-        <div className="glass-card glass-card-strong" style={{ textAlign: 'center', padding: '36px 20px' }}>
-          <div className="meet-lobby-avatar">👩‍💼</div>
-          <h2 style={{ margin: '12px 0 8px', color: 'var(--heading-color)' }}>
-            Готова приєднатися до дзвінка?
+        <div className="glass-card glass-card-strong" style={{ textAlign: 'center', padding: '28px 20px' }}>
+          <div style={{ width: '160px', maxWidth: '50%', margin: '0 auto' }}>
+            <RecruiterAvatar frownLevel={0} waitSeconds={0} isSpeaking={false} />
+          </div>
+          <h2 style={{ margin: '10px 0 8px', color: 'var(--heading-color)' }}>
+            Готова почати міт із рекрутером?
           </h2>
-          <p style={{ maxWidth: '580px', margin: '0 auto 20px', color: 'var(--slate-700)', fontSize: '0.93rem' }}>
-            Тебе чекає {language === 'en' ? 'Elena (Technical Recruiter)' : 'Олена (технічний рекрутер)'}. Можна говорити в мікрофон (працюють живі субтитри STT + аналіз аудіо через Gemini), вмикати опціональну вебкамеру або відповідати текстом.
+          <p style={{ maxWidth: '560px', margin: '0 auto 18px', color: 'var(--slate-700)', fontSize: '0.92rem' }}>
+            Відкриється вікно дзвінка у стилі Google Meet. Не затягуй з відповіддю — рекрутер почне усміхатися 😉, а на кодинг-задачі поширить спільне вікно редактора!
           </p>
 
           <div className="inline-action-row" style={{ justifyContent: 'center', gap: '12px' }}>
@@ -478,26 +619,16 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
               disabled={isSending}
               onClick={handleStartCall}
             >
-              {isSending ? '⏳ Підключаємося...' : '🎥 Приєднатися до міту'}
+              {isSending ? '⏳ Підключаємося...' : '🎥 Почати міт'}
             </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={toggleCamera}
-            >
+            <button type="button" className="btn-secondary" onClick={toggleCamera}>
               {cameraOn ? '📷 Камера: Увімкнена' : '📷 Перевірити камеру'}
             </button>
           </div>
 
           {cameraOn && (
-            <div style={{ marginTop: '18px', display: 'flex', justifyContent: 'center' }}>
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="meet-preview-video"
-              />
+            <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'center' }}>
+              <video ref={videoRef} autoPlay playsInline muted className="meet-preview-video" />
             </div>
           )}
 
@@ -509,131 +640,136 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         </div>
       )}
 
-      {/* СТАН 2: АКТИВНИЙ ДЗВІНОК У СТИЛІ GOOGLE MEET */}
+      {/* СТАН 2: ВІКНО GOOGLE MEET */}
       {isCallActive && (
-        <div>
-          {/* Верхній бар статусу дзвінка */}
-          <div className="meet-topbar glass-card">
+        <div className="gmeet-window-shell">
+          {/* Верхня панель вікна Google Meet */}
+          <div className="gmeet-window-header">
             <div className="inline-action-row">
               <span className="meet-live-dot" />
-              <strong style={{ color: 'var(--heading-color)' }}>
+              <strong style={{ color: '#f8fafc', fontSize: '0.92rem' }}>
                 {meetState.vacancyTitle}
               </strong>
-              <span className="status-pill claimed">
+              <span className="gmeet-pill">
                 {meetState.language === 'en' ? '🇬🇧 IT English' : '🇺🇦 Українська'}
               </span>
             </div>
 
             <div className="inline-action-row">
-              <span className="stage-chip">
-                Етап {Math.min((meetState.currentStepIndex || 0) + 1, meetState.totalSteps || 1)} / {meetState.totalSteps || 1}
+              <span className="gmeet-pill">
+                Етап {Math.min((meetState.currentStepIndex || 0) + 1, meetState.totalSteps || 1)} /{' '}
+                {meetState.totalSteps || 1}
               </span>
-              <span className="stage-chip">⏱ {formatTimer(callSeconds)}</span>
+              <span className="gmeet-pill">⏱ {formatTimer(callSeconds)}</span>
             </div>
           </div>
 
-          {/* Дві плитки учасників дзвінка (AI Рекрутер + Кандидат) */}
-          <div className="meet-stage-grid">
-            {/* Плитка 1: AI-Рекрутер */}
-            <div className={`meet-video-tile recruiter-tile ${isSpeaking ? 'speaking' : ''}`}>
-              <div className="meet-tile-badge">
-                {isSpeaking
-                  ? '🔊 Говорить...'
-                  : isSending
-                  ? '🤔 Аналізує відповідь...'
-                  : '🎧 Слухає тебе'}
-              </div>
+          {/* Основна сцена Google Meet: або 2 рівні плитки, або Пошарене вікно коду + бічна панель учасників */}
+          {showSharedScreen ? (
+            <div className="gmeet-screenshare-layout">
+              {/* Пошарене вікно рекрутера для написання коду */}
+              <div className="gmeet-shared-window">
+                <div className="gmeet-sharing-banner">
+                  <div className="inline-action-row" style={{ gap: '8px' }}>
+                    <span className="sharing-dot" />
+                    <strong>
+                      🖥️ {meetState.recruiterName} демонструє екран — Спільне вікно коду
+                    </strong>
+                  </div>
+                  <span style={{ fontSize: '0.76rem', opacity: 0.9 }}>
+                    Спільне редагування активне ✍️
+                  </span>
+                </div>
 
-              <div className="meet-avatar-circle recruiter">👩‍💼</div>
+                <div className="gmeet-ide-titlebar">
+                  <div className="ide-dots">
+                    <span className="dot-red" />
+                    <span className="dot-yellow" />
+                    <span className="dot-green" />
+                  </div>
+                  <span className="ide-filename">
+                    {meetState.activeStep?.skillId === 'sql_postgres' ? 'query.sql' : 'solution.js'} —{' '}
+                    {meetState.activeStep?.title || 'Live Coding'}
+                  </span>
+                  {meetState.activeStep?.referenceSolution && (
+                    <button
+                      type="button"
+                      className="meet-mini-btn"
+                      onClick={() => setSharedCode(meetState.activeStep.referenceSolution)}
+                    >
+                      ✨ Зразок рішення
+                    </button>
+                  )}
+                </div>
 
-              <div className={`meet-sound-wave ${isSpeaking ? 'active' : ''}`} aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
+                <div className="gmeet-shared-prompt">
+                  <strong>Завдання:</strong> {meetState.activeStep?.prompt}
+                </div>
 
-              <div className="meet-tile-footer">
-                <span className="meet-participant-name">{meetState.recruiterName}</span>
-                {latestRecruiterMessage && (
+                <textarea
+                  className="gmeet-shared-code-editor"
+                  rows={9}
+                  value={sharedCode}
+                  onChange={(e) => setSharedCode(e.target.value)}
+                  placeholder="// Пишіть код прямо у пошареному вікні рекрутера..."
+                />
+
+                <div className="gmeet-shared-footer">
+                  <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                    Можете одночасно пояснити рішення голосом (🎙️) або надіслати код кнопкою праворуч
+                  </span>
                   <button
                     type="button"
-                    className="meet-mini-btn"
-                    onClick={() => speakRecruiterText(latestRecruiterMessage.text, meetState.language)}
-                    title="Повторити питання голосом"
+                    className="btn-primary"
+                    disabled={isSending || isRecording || (!sharedCode.trim() && !liveTranscript.trim())}
+                    onClick={() =>
+                      sendCandidateAnswer({
+                        transcript: liveTranscript,
+                        codeAnswer: sharedCode
+                      })
+                    }
                   >
-                    🔁 Повторити
+                    {isSending ? '⏳ Перевіряємо...' : '📤 Надіслати код із вікна'}
                   </button>
-                )}
+                </div>
+              </div>
+
+              {/* Бічна колонка учасників Google Meet */}
+              <div className="gmeet-side-participants">
+                {recruiterTile}
+                {candidateTile}
               </div>
             </div>
-
-            {/* Плитка 2: Кандидат (вебкамера опціонально або аватар) */}
-            <div className={`meet-video-tile candidate-tile ${isRecording ? 'recording' : ''}`}>
-              <div className="meet-tile-badge">
-                {isRecording ? '🔴 Запис голосу (STT)...' : cameraOn ? '📷 Камера активна' : '🎙️ Готовий до відповіді'}
-              </div>
-
-              {cameraOn ? (
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="meet-live-video"
-                />
-              ) : (
-                <>
-                  <div className="meet-avatar-circle candidate">{initials}</div>
-                  <div className={`meet-sound-wave candidate-wave ${isRecording ? 'active' : ''}`} aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                </>
-              )}
-
-              <div className="meet-tile-footer">
-                <span className="meet-participant-name">{user?.name} (Ви)</span>
-                <span style={{ fontSize: '0.75rem', opacity: 0.85 }}>
-                  {isRecording ? 'Мікрофон увімкнено' : 'Мікрофон на паузі'}
-                </span>
-              </div>
+          ) : (
+            <div className="meet-stage-grid">
+              {recruiterTile}
+              {candidateTile}
             </div>
-          </div>
+          )}
 
-          {/* Живі субтитри останньої репліки рекрутера */}
+          {/* Живі субтитри останньої репліки рекрутера прямо внизу вікна Meet */}
           {latestRecruiterMessage && (
-            <div className="glass-card glass-card-strong" style={{ marginTop: '14px', padding: '16px 20px' }}>
-              <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--sky-600)', textTransform: 'uppercase', marginBottom: '4px' }}>
-                💬 {meetState.recruiterName} {latestRecruiterMessage.isFollowUp ? '• Уточнююче питання' : `• ${latestRecruiterMessage.skillName}`}
+            <div className="gmeet-captions-bar">
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#7dd3fc', marginBottom: '3px' }}>
+                CC • {meetState.recruiterName}{' '}
+                {latestRecruiterMessage.isFollowUp
+                  ? '(Уточнення)'
+                  : `(${latestRecruiterMessage.skillName})`}
               </div>
-              <div style={{ fontSize: '1.02rem', fontWeight: 600, color: 'var(--heading-color)' }}>
+              <div style={{ fontSize: '0.94rem', color: '#f8fafc', lineHeight: 1.45 }}>
                 {latestRecruiterMessage.text}
               </div>
 
               {showHintBox && meetState.activeStep?.hint && (
-                <div
-                  style={{
-                    marginTop: '10px',
-                    background: 'var(--amber-100)',
-                    color: '#92400e',
-                    padding: '10px 12px',
-                    borderRadius: '10px',
-                    fontSize: '0.86rem'
-                  }}
-                >
+                <div className="gmeet-hint-banner">
                   <strong>💡 Підказка:</strong> {meetState.activeStep.hint}
                 </div>
               )}
             </div>
           )}
 
-          {/* Нижня панель керування дзвінком (Google Meet Dock) */}
-          <div className="meet-controls-dock glass-card">
+          {/* Нижня панель керування Google Meet */}
+          <div className="gmeet-bottom-dock">
             {!isRecording ? (
               <button
                 type="button"
@@ -641,7 +777,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                 disabled={isSending}
                 onClick={startVoiceRecording}
               >
-                🎙️ Говорити (STT)
+                🎙️ Говорити
               </button>
             ) : (
               <button
@@ -655,26 +791,35 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
             <button
               type="button"
-              className={`meet-dock-btn ${cameraOn ? 'active-pill' : ''}`}
+              className={`meet-dock-btn gmeet-dark-btn ${cameraOn ? 'active-pill' : ''}`}
               onClick={toggleCamera}
             >
-              {cameraOn ? '📷 Вимкнути камеру' : '📷 Камера'}
+              {cameraOn ? '📷 Камера ON' : '📷 Камера'}
             </button>
 
             <button
               type="button"
-              className={`meet-dock-btn ${ttsMuted ? 'muted-pill' : ''}`}
+              className={`meet-dock-btn gmeet-dark-btn ${showSharedScreen ? 'active-pill' : ''}`}
+              onClick={() => setManualScreenShare((v) => !v)}
+              title="Показати або сховати спільне вікно для коду"
+            >
+              🖥️ {showSharedScreen ? 'Вікно коду ON' : 'Спільне вікно коду'}
+            </button>
+
+            <button
+              type="button"
+              className={`meet-dock-btn gmeet-dark-btn ${ttsMuted ? 'muted-pill' : ''}`}
               onClick={() => {
                 if (!ttsMuted) stopSpeechSynthesis();
                 setTtsMuted((m) => !m);
               }}
             >
-              {ttsMuted ? '🔇 Озвучка вимк.' : '🔊 Озвучка увімк.'}
+              {ttsMuted ? '🔇 Звук OFF' : '🔊 Звук ON'}
             </button>
 
             <button
               type="button"
-              className="meet-dock-btn"
+              className="meet-dock-btn gmeet-dark-btn"
               disabled={!meetState.activeStep?.hint}
               onClick={() => {
                 setUsedHint(true);
@@ -690,149 +835,160 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
               disabled={isSending}
               onClick={handleFinishCall}
             >
-              ☎️ Завершити дзвінок
+              ☎️ Завершити
             </button>
           </div>
+        </div>
+      )}
 
-          {(cameraError || micError) && (
-            <div
-              className="glass-card"
-              style={{
-                marginTop: '12px',
-                padding: '10px 14px',
-                color: 'var(--rose-600)',
-                fontWeight: 600,
-                fontSize: '0.86rem'
+      {isCallActive && (cameraError || micError) && (
+        <div
+          className="glass-card"
+          style={{
+            marginTop: '12px',
+            padding: '10px 14px',
+            color: 'var(--rose-600)',
+            fontWeight: 600,
+            fontSize: '0.86rem'
+          }}
+        >
+          ⚠️ {cameraError || micError}
+        </div>
+      )}
+
+      {/* Нижній двоколонковий блок під вікном Meet: Субтитри / Стенограма + Живий Флажок Скіла */}
+      {isCallActive && (
+        <div className="grid-2" style={{ marginTop: '18px', alignItems: 'start' }}>
+          <div className="glass-card">
+            <h3 style={{ margin: '0 0 10px', fontSize: '1rem', color: 'var(--heading-color)' }}>
+              📝 Твоє пояснення (живі субтитри / текст)
+            </h3>
+            <textarea
+              className="textarea-field"
+              rows={3}
+              placeholder={
+                language === 'en'
+                  ? 'Click "Speak" in the Meet bar or type your answer here...'
+                  : 'Натисни «Говорити» на панелі Meet або напиши відповідь тут...'
+              }
+              value={liveTranscript}
+              onChange={(e) => {
+                setLiveTranscript(e.target.value);
+                transcriptRef.current = e.target.value;
               }}
-            >
-              ⚠️ {cameraError || micError}
-            </div>
-          )}
-
-          {/* Нижній двоколонковий блок: Субтитри / Стенограма + Живий Флажок Скіла */}
-          <div className="grid-2" style={{ marginTop: '18px', alignItems: 'start' }}>
-            {/* Ліворуч: Поле живих субтитрів / текстової відповіді та історія діалогу */}
-            <div className="glass-card">
-              <h3 style={{ margin: '0 0 10px', fontSize: '1.02rem', color: 'var(--heading-color)' }}>
-                📝 Живі субтитри / Відповідь кандидатки
-              </h3>
-              <textarea
-                className="textarea-field"
-                rows={3}
-                placeholder={
-                  language === 'en'
-                    ? 'Click "Speak (STT)" above or type your answer here...'
-                    : 'Натисніть «Говорити (STT)» вище або введіть відповідь вручну...'
+            />
+            <div className="inline-action-row" style={{ marginTop: '10px', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
+                {isRecording ? '🔴 Слухаємо голос...' : 'Відповідь одразу оцінюється і рухає брови та флажок'}
+              </span>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={
+                  isSending ||
+                  isRecording ||
+                  (!liveTranscript.trim() && !(showSharedScreen && sharedCode.trim()))
                 }
-                value={liveTranscript}
-                onChange={(e) => {
-                  setLiveTranscript(e.target.value);
-                  transcriptRef.current = e.target.value;
-                }}
-              />
-              <div className="inline-action-row" style={{ marginTop: '10px', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
-                  {isRecording ? '🔴 Слухаємо голос...' : 'Можна відредагувати субтитри перед відправкою'}
-                </span>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={isSending || isRecording || !liveTranscript.trim()}
-                  onClick={() => sendCandidateAnswer({ transcript: liveTranscript })}
+                onClick={() =>
+                  sendCandidateAnswer({
+                    transcript: liveTranscript,
+                    codeAnswer: showSharedScreen ? sharedCode : ''
+                  })
+                }
+              >
+                {isSending ? '⏳ Аналізуємо...' : 'Надіслати →'}
+              </button>
+            </div>
+
+            <hr style={{ border: 'none', borderTop: '1px solid var(--sky-200)', margin: '16px 0 12px' }} />
+
+            <h4 style={{ margin: '0 0 10px', fontSize: '0.86rem', color: 'var(--slate-500)' }}>
+              Стенограма розмови ({meetState.messages?.length || 0})
+            </h4>
+            <div className="meet-transcript-list">
+              {(meetState.messages || []).map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`meet-bubble ${msg.role === 'candidate' ? 'from-candidate' : 'from-recruiter'}`}
                 >
-                  {isSending ? '⏳ Аналізуємо...' : 'Надіслати відповідь →'}
-                </button>
-              </div>
-
-              <hr style={{ border: 'none', borderTop: '1px solid var(--sky-200)', margin: '16px 0 12px' }} />
-
-              <h4 style={{ margin: '0 0 10px', fontSize: '0.88rem', color: 'var(--slate-500)' }}>
-                Стенограма дзвінка ({meetState.messages?.length || 0})
-              </h4>
-              <div className="meet-transcript-list">
-                {(meetState.messages || []).map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`meet-bubble ${msg.role === 'candidate' ? 'from-candidate' : 'from-recruiter'}`}
-                  >
-                    <div style={{ fontSize: '0.72rem', fontWeight: 700, opacity: 0.78, marginBottom: '3px' }}>
-                      {msg.role === 'candidate' ? `${user?.name} (Ви)` : meetState.recruiterName}
-                    </div>
-                    <div style={{ fontSize: '0.88rem' }}>{msg.text}</div>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 700, opacity: 0.78, marginBottom: '3px' }}>
+                    {msg.role === 'candidate' ? `${user?.name} (Ви)` : meetState.recruiterName}
                   </div>
-                ))}
-              </div>
+                  <div style={{ fontSize: '0.86rem' }}>{msg.text}</div>
+                </div>
+              ))}
             </div>
+          </div>
 
-            {/* Праворуч: Живий флажок скіла (Місце #6 <SkillFlagCard />!) та розбір останньої репліки */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {activeSkillObj && (
-                <div className="glass-card">
-                  <h3 style={{ margin: '0 0 10px', fontSize: '1.02rem', color: 'var(--heading-color)' }}>
-                    🚩 Поточний скіл у фокусі міту:
+          {/* Живий флажок скіла (Місце #6 <SkillFlagCard />!) та оцінка останньої відповіді */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {activeSkillObj && (
+              <div className="glass-card">
+                <h3 style={{ margin: '0 0 10px', fontSize: '1rem', color: 'var(--heading-color)' }}>
+                  🚩 Поточний скіл у фокусі міту:
+                </h3>
+                <SkillFlagCard
+                  skillName={activeSkillObj.skillName}
+                  category={activeSkillObj.category}
+                  masteryScore={activeSkillObj.effectiveMasteryScore}
+                  approvalThreshold={activeSkillObj.approvalThreshold || 75}
+                  status={activeSkillObj.effectiveStatus}
+                  forgottenPoints={activeSkillObj.forgottenPoints}
+                  seasonConfirmations={activeSkillObj.seasonConfirmations}
+                  daysUntilSeasonExpiry={activeSkillObj.daysUntilSeasonExpiry}
+                  passedTest={activeSkillObj.passedTest}
+                  passedTheory={activeSkillObj.passedTheory}
+                  passedCoding={activeSkillObj.passedCoding}
+                  knowledgeGaps={activeSkillObj.knowledgeGaps}
+                />
+              </div>
+            )}
+
+            {meetState.lastTurn && (
+              <div className="glass-card glass-card-strong">
+                <div className="page-header-row" style={{ marginBottom: '10px' }}>
+                  <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--heading-color)' }}>
+                    📊 Оцінка останньої відповіді
                   </h3>
-                  <SkillFlagCard
-                    skillName={activeSkillObj.skillName}
-                    category={activeSkillObj.category}
-                    masteryScore={activeSkillObj.effectiveMasteryScore}
-                    approvalThreshold={activeSkillObj.approvalThreshold || 75}
-                    status={activeSkillObj.effectiveStatus}
-                    forgottenPoints={activeSkillObj.forgottenPoints}
-                    seasonConfirmations={activeSkillObj.seasonConfirmations}
-                    daysUntilSeasonExpiry={activeSkillObj.daysUntilSeasonExpiry}
-                    passedTest={activeSkillObj.passedTest}
-                    passedTheory={activeSkillObj.passedTheory}
-                    passedCoding={activeSkillObj.passedCoding}
-                    knowledgeGaps={activeSkillObj.knowledgeGaps}
-                  />
+                  <span
+                    className={`status-pill ${
+                      meetState.lastTurn.flagMove?.deltaMastery >= 0 ? 'verified' : 'needs_reverification'
+                    }`}
+                  >
+                    Флажок: {meetState.lastTurn.flagMove?.previousMastery}% →{' '}
+                    {meetState.lastTurn.flagMove?.newMastery}%
+                  </span>
                 </div>
-              )}
 
-              {meetState.lastTurn && (
-                <div className="glass-card glass-card-strong">
-                  <div className="page-header-row" style={{ marginBottom: '10px' }}>
-                    <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--heading-color)' }}>
-                      📊 Оцінка останньої відповіді
-                    </h3>
-                    <span
-                      className={`status-pill ${
-                        meetState.lastTurn.flagMove?.deltaMastery >= 0 ? 'verified' : 'needs_reverification'
-                      }`}
-                    >
-                      Флажок: {meetState.lastTurn.flagMove?.previousMastery}% → {meetState.lastTurn.flagMove?.newMastery}%
-                    </span>
-                  </div>
-
-                  <div className="inline-action-row" style={{ marginBottom: '10px' }}>
-                    <span className="stage-chip">
-                      Точність: <strong>{Math.round(meetState.lastTurn.scoreRatio * 100)}%</strong>
-                    </span>
-                    <span className="stage-chip">
-                      Комунікація: <strong>{meetState.lastTurn.communicationScore}%</strong>
-                    </span>
-                  </div>
-
-                  {meetState.lastTurn.feedback && (
-                    <p style={{ margin: '0 0 10px', fontSize: '0.88rem', color: 'var(--slate-700)' }}>
-                      {meetState.lastTurn.feedback}
-                    </p>
-                  )}
-
-                  <div>
-                    {(meetState.lastTurn.mentionedConcepts || []).map((c) => (
-                      <span key={c} className="concept-tag hit">
-                        ✅ {c}
-                      </span>
-                    ))}
-                    {(meetState.lastTurn.missedConcepts || []).map((c) => (
-                      <span key={c} className="concept-tag missed">
-                        ❌ Пропущено: {c}
-                      </span>
-                    ))}
-                  </div>
+                <div className="inline-action-row" style={{ marginBottom: '10px' }}>
+                  <span className="stage-chip">
+                    Точність: <strong>{Math.round(meetState.lastTurn.scoreRatio * 100)}%</strong>
+                  </span>
+                  <span className="stage-chip">
+                    Комунікація: <strong>{meetState.lastTurn.communicationScore}%</strong>
+                  </span>
                 </div>
-              )}
-            </div>
+
+                {meetState.lastTurn.feedback && (
+                  <p style={{ margin: '0 0 10px', fontSize: '0.88rem', color: 'var(--slate-700)' }}>
+                    {meetState.lastTurn.feedback}
+                  </p>
+                )}
+
+                <div>
+                  {(meetState.lastTurn.mentionedConcepts || []).map((c) => (
+                    <span key={c} className="concept-tag hit">
+                      ✅ {c}
+                    </span>
+                  ))}
+                  {(meetState.lastTurn.missedConcepts || []).map((c) => (
+                    <span key={c} className="concept-tag missed">
+                      ❌ Пропущено: {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -847,7 +1003,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                 Фідбек рекрутера: {meetSummary.vacancyTitle}
               </h2>
             </div>
-            <span className="status-pill verified" style={{ fontSize: '0.95rem', padding: '6px 14px' }}>
+            <span className="status-pill verified" style={{ fontSize: '0.92rem', padding: '6px 14px' }}>
               Загальна оцінка: {meetSummary.overallScore}%
             </span>
           </div>
@@ -879,13 +1035,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
               border: '1px solid var(--sky-200)',
               borderRadius: '14px',
               padding: '14px 16px',
-              fontSize: '0.96rem',
+              fontSize: '0.94rem',
               fontWeight: 600,
               color: 'var(--heading-color)',
               marginBottom: '18px'
             }}
           >
-            👩‍💼 {meetSummary.verdict}
+            {meetSummary.verdict}
           </p>
 
           <div className="grid-2" style={{ marginBottom: '18px' }}>
