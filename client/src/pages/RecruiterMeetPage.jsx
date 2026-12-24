@@ -60,7 +60,25 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const transcriptRef = useRef('');
   const utteranceRef = useRef(null);
   const speakTimerRef = useRef(null);
+  const speechFallbackTimerRef = useRef(null);
   const ttsMutedRef = useRef(false);
+  const voicesRef = useRef([]);
+
+  // Попереднє завантаження голосів браузера (macOS Chrome/Safari віддають їх асинхронно)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list && list.length > 0) {
+        voicesRef.current = list;
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+    };
+  }, []);
 
   const isCallActive = Boolean(meetState && !meetSummary);
   const isCodingStep = meetState?.activeStep?.type === 'coding';
@@ -114,6 +132,10 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       clearTimeout(speakTimerRef.current);
       speakTimerRef.current = null;
     }
+    if (speechFallbackTimerRef.current) {
+      clearTimeout(speechFallbackTimerRef.current);
+      speechFallbackTimerRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -121,17 +143,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     setIsSpeaking(false);
   };
 
-  // Розблоковує Web Speech API синхронно під час кліку на телефоні (iOS Safari / Android Chrome)
+  // М'яке пробудження speechSynthesis без порожньої репліки ' ' (яка вішає macOS Chrome)
   const unlockSpeechSynthesis = () => {
     if (ttsMutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return;
     }
     try {
       window.speechSynthesis.resume();
-      const primer = new SpeechSynthesisUtterance(' ');
-      primer.volume = 0;
-      primer.rate = 10;
-      window.speechSynthesis.speak(primer);
     } catch {
       // ignore
     }
@@ -148,44 +166,88 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     }
     try {
       const synth = window.speechSynthesis;
-      if (speakTimerRef.current) {
-        clearTimeout(speakTimerRef.current);
-      }
-      synth.cancel();
+      stopSpeechSynthesis();
 
-      // Затримка 80мс після cancel() вирішує відомий баг Chrome/Safari, де speak() мовчки ігнорується
-      speakTimerRef.current = setTimeout(() => {
-        if (ttsMutedRef.current) return;
-        const cleanText = String(text).replace(/[*_`#]/g, '').trim();
-        const utterance = new SpeechSynthesisUtterance(cleanText);
-        const isEn = langCode === 'en';
+      const cleanText = String(text).replace(/[*_`#]/g, '').trim();
+      if (!cleanText) return;
+
+      // Розбиваємо довгий текст на короткі речення (macOS Chrome часто зависає на репліках > 180 символів)
+      const chunks =
+        cleanText.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((c) => c.trim()).filter(Boolean) || [
+          cleanText
+        ];
+
+      const isEn = langCode === 'en';
+      const availableVoices =
+        synth.getVoices().length > 0 ? synth.getVoices() : voicesRef.current;
+
+      const matchedVoice = isEn
+        ? availableVoices.find((v) => v.lang.toLowerCase().startsWith('en'))
+        : availableVoices.find(
+            (v) =>
+              v.lang.toLowerCase().startsWith('uk') ||
+              v.name.toLowerCase().includes('lesya') ||
+              v.name.toLowerCase().includes('ukrain')
+          );
+
+      const speakChunkAt = (index) => {
+        if (ttsMutedRef.current || index >= chunks.length) {
+          utteranceRef.current = null;
+          setIsSpeaking(false);
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(chunks[index]);
         utterance.lang = isEn ? 'en-US' : 'uk-UA';
         utterance.rate = 1.0;
-
-        // ВАЖЛИВО: для української мови підбираємо ТІЛЬКИ uk-голос (ніколи не підставляємо en-голос на кирилицю!)
-        const voices = synth.getVoices() || [];
-        const matchedVoice = isEn
-          ? voices.find((v) => v.lang.toLowerCase().startsWith('en'))
-          : voices.find((v) => v.lang.toLowerCase().startsWith('uk'));
         if (matchedVoice) {
           utterance.voice = matchedVoice;
         }
 
-        utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => {
-          utteranceRef.current = null;
-          setIsSpeaking(false);
+        let started = false;
+        utterance.onstart = () => {
+          started = true;
+          if (speechFallbackTimerRef.current) {
+            clearTimeout(speechFallbackTimerRef.current);
+            speechFallbackTimerRef.current = null;
+          }
+          setIsSpeaking(true);
         };
+
+        utterance.onend = () => {
+          if (index + 1 < chunks.length && !ttsMutedRef.current) {
+            speakChunkAt(index + 1);
+          } else {
+            utteranceRef.current = null;
+            setIsSpeaking(false);
+          }
+        };
+
         utterance.onerror = () => {
           utteranceRef.current = null;
           setIsSpeaking(false);
         };
 
-        // Тримаємо посилання в ref, щоб GC браузера не обірвав озвучку
         utteranceRef.current = utterance;
         synth.resume();
         synth.speak(utterance);
-      }, 80);
+
+        // Якщо браузер заблокував автоплей звуку й onstart не спрацював за 500мс — анімуємо рот візуально
+        if (index === 0) {
+          speechFallbackTimerRef.current = setTimeout(() => {
+            if (!started && !ttsMutedRef.current) {
+              setIsSpeaking(true);
+              speechFallbackTimerRef.current = setTimeout(() => {
+                setIsSpeaking(false);
+              }, Math.min(4500, Math.max(1800, cleanText.length * 22)));
+            }
+          }, 500);
+        }
+      };
+
+      speakTimerRef.current = setTimeout(() => {
+        speakChunkAt(0);
+      }, 90);
     } catch {
       setIsSpeaking(false);
     }
