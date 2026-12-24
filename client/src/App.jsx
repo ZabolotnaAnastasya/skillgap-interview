@@ -64,6 +64,21 @@ function AppContent() {
     localStorage.setItem('skyprep_theme', next);
   };
 
+  // Синхронізуємо тему з <html>, <body> та theme-color браузера,
+  // щоб на телефоні при гортанні ніколи не проглядав синій фон у нічній темі
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('theme-dark', isDark);
+    document.body.classList.toggle('theme-dark', isDark);
+    let metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (!metaTheme) {
+      metaTheme = document.createElement('meta');
+      metaTheme.name = 'theme-color';
+      document.head.appendChild(metaTheme);
+    }
+    metaTheme.content = isDark ? '#07112b' : '#1565c0';
+  }, [theme]);
+
   const loadPublicCatalog = async () => {
     try {
       const data = await apiFetch('/api/public/catalog');

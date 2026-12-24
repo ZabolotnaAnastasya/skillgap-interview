@@ -76,14 +76,29 @@
   box-sizing: border-box;
 }
 
+html {
+  background-color: #42a5f5;
+  overscroll-behavior-y: none;
+}
+
+html.theme-dark {
+  background-color: #07112b;
+}
+
 body {
   margin: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   color: var(--text-main);
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
   line-height: 1.55;
-  background: #1e88e5;
+  background-color: #42a5f5;
+  overscroll-behavior-y: none;
+}
+
+body.theme-dark {
+  background-color: #07112b;
 }
 
 /* ==========================================================================
@@ -91,7 +106,12 @@ body {
    ========================================================================== */
 .sky-parallax-stage {
   position: fixed;
-  inset: 0;
+  top: -12%;
+  left: 0;
+  right: 0;
+  bottom: -18%;
+  min-height: 130vh;
+  min-height: 130lvh;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
