@@ -43,6 +43,10 @@ export default function VacanciesParserPage({
   const [isGeneratingForId, setIsGeneratingForId] = useState(null);
   const [generateError, setGenerateError] = useState(null);
   const [deletingVacancyId, setDeletingVacancyId] = useState(null);
+  const [isEditingVacancy, setIsEditingVacancy] = useState(false);
+  const [isSavingVacancyEdit, setIsSavingVacancyEdit] = useState(false);
+  const [editNotice, setEditNotice] = useState(null);
+  const [editForm, setEditForm] = useState(null);
 
   const privateVacancies = vacancies.filter((v) => v.isCustom);
   const publicBaseVacancies = vacancies.filter((v) => !v.isCustom);
@@ -54,6 +58,64 @@ export default function VacanciesParserPage({
 
   const currentVacancy =
     vacancies.find((v) => v.id === activeVacancyId) || vacancies[0];
+
+  const openVacancyEditor = (vac) => {
+    if (!vac || !vac.isCustom) return;
+    const cp = vac.interviewDossier?.companyProfile || {};
+    setEditForm({
+      id: vac.id,
+      title: vac.title || '',
+      company: vac.company || '',
+      track: vac.track || 'Fullstack Developer',
+      seniority: vac.seniority || 'Junior / Middle',
+      englishLevel: vac.englishLevel || 'B2',
+      description: vac.description || '',
+      userNotes: vac.userNotes || vac.interviewDossier?.userNotes || '',
+      companyProfile: {
+        companyOverview: cp.companyOverview || '',
+        typicalInterviewFormat: cp.typicalInterviewFormat || '',
+        interviewerSpecialization: cp.interviewerSpecialization || '',
+        openSourceInsights: cp.openSourceInsights || ''
+      }
+    });
+    setEditNotice(null);
+    setIsEditingVacancy(true);
+  };
+
+  const handleSaveVacancyEdit = async (e) => {
+    e.preventDefault();
+    if (!editForm?.id) return;
+    setIsSavingVacancyEdit(true);
+    setEditNotice(null);
+    try {
+      const normalizeNullable = (v) => (String(v || '').trim() ? String(v).trim() : null);
+      const data = await apiFetch(`/api/vacancies/${encodeURIComponent(editForm.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editForm.title,
+          company: editForm.company,
+          track: editForm.track,
+          seniority: editForm.seniority,
+          englishLevel: editForm.englishLevel,
+          description: editForm.description,
+          userNotes: editForm.userNotes,
+          companyProfile: {
+            companyOverview: normalizeNullable(editForm.companyProfile.companyOverview),
+            typicalInterviewFormat: normalizeNullable(editForm.companyProfile.typicalInterviewFormat),
+            interviewerSpecialization: normalizeNullable(editForm.companyProfile.interviewerSpecialization),
+            openSourceInsights: normalizeNullable(editForm.companyProfile.openSourceInsights)
+          }
+        })
+      });
+      onRefresh(data);
+      setIsEditingVacancy(false);
+      setEditNotice('✅ Зміни вакансії, факти компанії та нотатки збережено! Тепер вони автоматично враховуються у Тестах, Співбесіді та CV.');
+    } catch (err) {
+      setEditNotice(`⚠️ Помилка збереження: ${err.message}`);
+    } finally {
+      setIsSavingVacancyEdit(false);
+    }
+  };
 
   const handleDeletePrivateVacancy = async (vacId) => {
     setDeletingVacancyId(vacId);
@@ -329,6 +391,19 @@ export default function VacanciesParserPage({
               >
                 📄 CV під вакансію
               </button>
+              {currentVacancy.isCustom && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    isEditingVacancy && editForm?.id === currentVacancy.id
+                      ? setIsEditingVacancy(false)
+                      : openVacancyEditor(currentVacancy)
+                  }
+                >
+                  ✏️ Редагувати вакансію / факти
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-secondary"
@@ -337,6 +412,263 @@ export default function VacanciesParserPage({
                 ✈️ Roadmap
               </button>
             </div>
+
+            {editNotice && (
+              <div
+                style={{
+                  background: editNotice.startsWith('⚠️') ? 'var(--rose-100)' : 'var(--emerald-100)',
+                  color: editNotice.startsWith('⚠️') ? '#9f1239' : '#065f46',
+                  borderRadius: '10px',
+                  padding: '9px 12px',
+                  marginBottom: '12px',
+                  fontSize: '0.84rem',
+                  fontWeight: 600
+                }}
+              >
+                {editNotice}
+              </div>
+            )}
+
+            {/* Інлайн-редактор власної приватної вакансії + фактів про компанію + нотаток Read AI */}
+            {isEditingVacancy && editForm && editForm.id === currentVacancy.id && (
+              <form
+                onSubmit={handleSaveVacancyEdit}
+                style={{
+                  padding: '14px',
+                  borderRadius: '14px',
+                  border: '1px solid var(--sky-400)',
+                  background: 'var(--surface-subtle)',
+                  marginBottom: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}
+              >
+                <div className="page-header-row">
+                  <strong style={{ fontSize: '0.9rem', color: 'var(--heading-color)' }}>
+                    ✏️ Редагування вакансії, профілю компанії та фактів
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '3px 9px', fontSize: '0.74rem' }}
+                    onClick={() => setIsEditingVacancy(false)}
+                  >
+                    ✕ Закрити
+                  </button>
+                </div>
+
+                <div className="grid-2">
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Назва позиції:
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.84rem' }}
+                      value={editForm.title}
+                      onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Компанія:
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.84rem' }}
+                      value={editForm.company}
+                      onChange={(e) => setEditForm({ ...editForm, company: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-grid-3">
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Напрямок:
+                    </label>
+                    <select
+                      className="select-field"
+                      style={{ fontSize: '0.82rem' }}
+                      value={editForm.track}
+                      onChange={(e) => setEditForm({ ...editForm, track: e.target.value })}
+                    >
+                      <option value="Backend Developer">Backend Developer</option>
+                      <option value="Fullstack Developer">Fullstack Developer</option>
+                      <option value="Data Scientist">Data Scientist</option>
+                      <option value="AI Engineer">AI Engineer</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Рівень:
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.82rem' }}
+                      value={editForm.seniority}
+                      onChange={(e) => setEditForm({ ...editForm, seniority: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      English:
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.82rem' }}
+                      value={editForm.englishLevel}
+                      onChange={(e) => setEditForm({ ...editForm, englishLevel: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                    Опис вакансії:
+                  </label>
+                  <textarea
+                    className="textarea-field"
+                    rows={3}
+                    style={{ fontSize: '0.82rem' }}
+                    value={editForm.description}
+                    onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  />
+                </div>
+
+                <div className="grid-2">
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Чим займається компанія (N/A якщо порожньо):
+                    </label>
+                    <textarea
+                      className="textarea-field"
+                      rows={2}
+                      style={{ fontSize: '0.8rem' }}
+                      placeholder="N/A — допишіть факти про компанію..."
+                      value={editForm.companyProfile.companyOverview}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          companyProfile: { ...editForm.companyProfile, companyOverview: e.target.value }
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Інсайти з відкритих джерел / відгуки:
+                    </label>
+                    <textarea
+                      className="textarea-field"
+                      rows={2}
+                      style={{ fontSize: '0.8rem' }}
+                      placeholder="N/A — допишіть знайдене в open-source..."
+                      value={editForm.companyProfile.openSourceInsights}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          companyProfile: { ...editForm.companyProfile, openSourceInsights: e.target.value }
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Типовий формат співбесід:
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.8rem' }}
+                      placeholder="N/A — напр., Case study + Live SQL"
+                      value={editForm.companyProfile.typicalInterviewFormat}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          companyProfile: { ...editForm.companyProfile, typicalInterviewFormat: e.target.value }
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                      Інтерв’юер (ім’я / спеціалізація):
+                    </label>
+                    <input
+                      className="input-field"
+                      style={{ fontSize: '0.8rem' }}
+                      placeholder="N/A — напр., Lead DS"
+                      value={editForm.companyProfile.interviewerSpecialization}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          companyProfile: { ...editForm.companyProfile, interviewerSpecialization: e.target.value }
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, marginBottom: '3px' }}>
+                    📝 Додаткові факти / нотатки від рекрутера / Read AI (ідуть у Співбесіду, Тести і CV):
+                  </label>
+                  <textarea
+                    className="textarea-field"
+                    rows={3}
+                    style={{ fontSize: '0.82rem' }}
+                    placeholder="Допишіть усе, що дізнались на скрінінгу або з Read AI..."
+                    value={editForm.userNotes}
+                    onChange={(e) => setEditForm({ ...editForm, userNotes: e.target.value })}
+                  />
+                </div>
+
+                <div className="inline-action-row" style={{ gap: '8px' }}>
+                  <button type="submit" className="btn-primary" disabled={isSavingVacancyEdit}>
+                    {isSavingVacancyEdit ? '⏳ Зберігаємо...' : '💾 Зберегти зміни вакансії в БД'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setIsEditingVacancy(false)}
+                  >
+                    Скасувати
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Компактний перегляд уже розпарсеного досьє та можливих проєктів вакансії */}
+            {currentVacancy.interviewDossier?.possibleProjects?.length > 0 && !isEditingVacancy && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--sky-200)',
+                  marginBottom: '14px',
+                  fontSize: '0.8rem'
+                }}
+              >
+                <div style={{ fontWeight: 700, color: 'var(--heading-color)', marginBottom: '4px' }}>
+                  🔮 Розпарсене досьє та можливі проєкти ({currentVacancy.interviewDossier.possibleProjects.length}):
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: currentVacancy.userNotes ? '6px' : 0 }}>
+                  {currentVacancy.interviewDossier.possibleProjects.map((p) => (
+                    <span key={p.id} className="stage-chip" style={{ fontSize: '0.74rem' }}>
+                      🚀 {p.title}
+                    </span>
+                  ))}
+                </div>
+                {currentVacancy.userNotes && (
+                  <div style={{ color: 'var(--sky-800)', fontSize: '0.78rem' }}>
+                    <strong>📝 Ваші нотатки:</strong> {currentVacancy.userNotes.slice(0, 180)}
+                    {currentVacancy.userNotes.length > 180 ? '…' : ''}
+                  </div>
+                )}
+              </div>
+            )}
 
             {generateError && (
               <div
@@ -484,6 +816,17 @@ export default function VacanciesParserPage({
                       onClick={() => onSelectVacancy(vac.id)}
                     >
                       {isSelected ? '✓ Активна' : 'Аналізувати'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        onSelectVacancy(vac.id);
+                        openVacancyEditor(vac);
+                      }}
+                    >
+                      ✏️ Правити
                     </button>
                     <button
                       type="button"
