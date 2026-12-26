@@ -560,3 +560,320 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
     generatedCv
   };
 }
+
+/**
+ * 5. Генерація унікальних тестів, теоретичних питань та тех. завдань «on-the-spot» під конкретну вакансію
+ */
+export async function generateVacancyQuestionsWithLLM({
+  vacancy,
+  targetSkill = null,
+  userSkills = [],
+  skillsCatalog = [],
+  existingQuestions = [],
+  count = 4
+}) {
+  const safeCount = Math.max(1, Math.min(6, Number(count) || 4));
+  const skillsMap = new Map(skillsCatalog.map((s) => [s.id, s]));
+  const userSkillMap = new Map(userSkills.map((us) => [us.skillId, us]));
+
+  // Визначаємо пріоритетні скіли під вакансію (спочатку найслабші / з прогалинами)
+  let focusSkills = [];
+  if (targetSkill && skillsMap.has(targetSkill.id)) {
+    focusSkills = [
+      {
+        skillId: targetSkill.id,
+        name: targetSkill.name,
+        category: targetSkill.category,
+        targetScore: 78,
+        implicitReason: `Цільовий фокус на навичці «${targetSkill.name}»`
+      }
+    ];
+  } else {
+    const reqs = (vacancy?.requiredSkills || []).filter((rs) => skillsMap.has(rs.skillId));
+    focusSkills = [...reqs]
+      .sort((a, b) => {
+        const aScore = userSkillMap.get(a.skillId)?.effectiveMasteryScore ?? 40;
+        const bScore = userSkillMap.get(b.skillId)?.effectiveMasteryScore ?? 40;
+        return aScore - bScore;
+      })
+      .map((rs) => {
+        const meta = skillsMap.get(rs.skillId);
+        return {
+          skillId: rs.skillId,
+          name: meta?.name || rs.name || rs.skillId,
+          category: meta?.category || 'Tech',
+          targetScore: rs.targetScore || 78,
+          implicitReason: rs.implicitReason || 'Ключова вимога обраної вакансії'
+        };
+      });
+  }
+
+  if (focusSkills.length === 0 && skillsCatalog.length > 0) {
+    focusSkills = skillsCatalog.slice(0, 3).map((s) => ({
+      skillId: s.id,
+      name: s.name,
+      category: s.category,
+      targetScore: 75,
+      implicitReason: 'Базовий технічний стек'
+    }));
+  }
+
+  const allowedSkillIds = new Set(focusSkills.map((s) => s.skillId));
+  const recentTitles = existingQuestions
+    .filter((q) => allowedSkillIds.has(q.skillId))
+    .slice(0, 12)
+    .map((q) => `- ${q.title}`)
+    .join('\n');
+
+  const model = getGeminiModel();
+  if (model) {
+    try {
+      const skillsContext = focusSkills
+        .map((fs) => {
+          const us = userSkillMap.get(fs.skillId);
+          const mastery = us?.effectiveMasteryScore ?? 40;
+          const gaps = (us?.knowledgeGaps || []).join(', ') || 'немає зафіксованих';
+          return `- ${fs.skillId} (${fs.name}): поточний рівень=${mastery}%, ціль=${fs.targetScore}%, прогалини=[${gaps}], контекст="${fs.implicitReason}"`;
+        })
+        .join('\n');
+
+      const prompt = `Ти — Senior Technical Interviewer. Згенеруй ${safeCount} НОВИХ, практичних і реалістичних завдань для підготовки до співбесіди на вакансію:
+Назва: "${vacancy?.title || 'IT Engineer'}" (${vacancy?.seniority || 'Middle'}, ${vacancy?.track || 'Software Engineering'}, компанія: ${vacancy?.company || 'Tech Company'}).
+Опис вакансії: "${vacancy?.description || ''}"
+
+Цільові скіли для перевірки:
+${skillsContext}
+
+Уникай повторення вже існуючих питань:
+${recentTitles || '- (поки немає)'}
+
+Розподіли типи завдань різноманітно: включи 'test' (4 варіанти відповіді), 'theory' (відкрите архітектурне пояснення), 'coding' (коротке практичне кодинг-завдання з starterCode) та 'english_test' (якщо серед скілів є it_english).
+Усі тексти українською мовою (крім 'english_test' та термінів/коду).
+
+Поверни СТРОГО JSON об'єкт за схемою:
+{
+  "questions": [
+    {
+      "skillId": "один із дозволених skillId вище",
+      "type": "test | english_test | theory | coding",
+      "difficulty": 2,
+      "subtopic": "Коротка назва підтеми",
+      "title": "Чіткий заголовок завдання",
+      "prompt": "Повне формулювання питання або бізнес-кейсу із контексту вакансії",
+      "options": ["Варіант A", "Варіант B", "Варіант C", "Варіант D"],
+      "correctOption": 1,
+      "starterCode": null,
+      "hint": "Коротка підказка без прямої відповіді",
+      "expectedConcepts": ["Концепт 1", "Концепт 2", "Концепт 3"],
+      "referenceSolution": "Коротке еталонне пояснення або код рішення"
+    }
+  ]
+}
+Для типів 'theory' та 'coding' став "options": null, "correctOption": null. Для 'coding' обов'язково заповни "starterCode".`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      const rawList = Array.isArray(parsed) ? parsed : parsed?.questions;
+
+      if (Array.isArray(rawList) && rawList.length > 0) {
+        const normalized = rawList
+          .slice(0, safeCount)
+          .map((item, idx) =>
+            normalizeGeneratedQuestion(item, idx, focusSkills, allowedSkillIds, vacancy?.id, 'gemini-llm')
+          )
+          .filter(Boolean);
+
+        if (normalized.length > 0) {
+          return {
+            questions: normalized,
+            engine: 'gemini-llm'
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Gemini on-the-spot question generation fallback:', err.message);
+    }
+  }
+
+  // Інтелектуальний офлайн-генератор унікальних питань під контекст вакансії
+  const fallbackQuestions = buildAdaptiveFallbackQuestions({
+    vacancy,
+    focusSkills,
+    userSkillMap,
+    count: safeCount
+  });
+
+  return {
+    questions: fallbackQuestions,
+    engine: 'adaptive-template-fallback'
+  };
+}
+
+function normalizeGeneratedQuestion(item, idx, focusSkills, allowedSkillIds, vacancyId, engine) {
+  if (!item || !item.title || !item.prompt) return null;
+
+  const fallbackSkill = focusSkills[idx % focusSkills.length];
+  const skillId = allowedSkillIds.has(item.skillId) ? item.skillId : fallbackSkill.skillId;
+  const allowedTypes = ['test', 'english_test', 'theory', 'coding'];
+  let type = allowedTypes.includes(item.type) ? item.type : 'test';
+  if (skillId === 'it_english' && type === 'coding') type = 'english_test';
+
+  const isChoice = type === 'test' || type === 'english_test';
+  let options = null;
+  let correctOption = null;
+
+  if (isChoice) {
+    const rawOpts = Array.isArray(item.options)
+      ? item.options.map((o) => String(o || '').trim()).filter(Boolean)
+      : [];
+    if (rawOpts.length < 2) {
+      type = 'theory';
+    } else {
+      options = rawOpts.slice(0, 4);
+      const parsedIdx = Number(item.correctOption);
+      correctOption =
+        Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < options.length ? parsedIdx : 0;
+    }
+  }
+
+  const difficulty = Math.max(1, Math.min(3, Math.round(Number(item.difficulty) || 2)));
+  const expectedConcepts =
+    Array.isArray(item.expectedConcepts) && item.expectedConcepts.length > 0
+      ? item.expectedConcepts.map((c) => String(c).trim()).filter(Boolean).slice(0, 5)
+      : [item.subtopic || fallbackSkill.name, 'архітектурна доцільність', 'edge cases'];
+
+  return {
+    id: `q_ai_gen_${Date.now()}_${idx}`,
+    skillId,
+    type,
+    difficulty,
+    subtopic: String(item.subtopic || fallbackSkill.name).trim(),
+    title: String(item.title).trim(),
+    prompt: String(item.prompt).trim(),
+    options,
+    correctOption,
+    starterCode: type === 'coding' ? String(item.starterCode || '// Реалізуйте рішення нижче\n') : null,
+    hint: String(item.hint || 'Спирайтеся на ключові інженерні компроміси та контекст вакансії.').trim(),
+    expectedConcepts,
+    referenceSolution: String(
+      item.referenceSolution || (options && correctOption !== null ? options[correctOption] : '')
+    ).trim(),
+    isAiGenerated: true,
+    generatedForVacancyId: vacancyId || null,
+    generatorEngine: engine
+  };
+}
+
+function buildAdaptiveFallbackQuestions({ vacancy, focusSkills, userSkillMap, count }) {
+  const vacTitle = vacancy?.title || 'Цільова ІТ-вакансія';
+  const company = vacancy?.company || 'Tech Team';
+  const ts = Date.now();
+  const typeCycle = ['test', 'theory', 'coding', 'test', 'theory', 'english_test'];
+  const generated = [];
+
+  for (let i = 0; i < count; i++) {
+    const target = focusSkills[i % focusSkills.length];
+    const us = userSkillMap.get(target.skillId);
+    const mastery = us?.effectiveMasteryScore ?? 45;
+    const difficulty = mastery >= 72 ? 3 : mastery >= 52 ? 2 : 1;
+    const gapHint = us?.knowledgeGaps?.[0] || target.subtopic || target.name;
+
+    let type = typeCycle[i % typeCycle.length];
+    if (target.skillId === 'it_english') {
+      type = 'english_test';
+    } else if (type === 'english_test') {
+      type = 'test';
+    }
+
+    if (type === 'english_test') {
+      generated.push({
+        id: `q_ai_gen_${ts}_${i}`,
+        skillId: target.skillId,
+        type: 'english_test',
+        difficulty,
+        subtopic: `Vacancy Communication (${vacancy?.englishLevel || 'B2'})`,
+        title: `[AI On-the-Spot] Interview pitch for ${vacTitle}`,
+        prompt: `You are interviewing at ${company} for "${vacTitle}". Choose the most concise and professional way to explain a technical trade-off to stakeholders:`,
+        options: [
+          'The code was messy so we rewrote everything yesterday without testing.',
+          'We opted for incremental caching to cut p95 latency by 40%, while keeping memory overhead predictable.',
+          'It works on my machine, so latency is probably a network issue on the client side.',
+          'We should postpone the release indefinitely until all hypothetical edge cases disappear.'
+        ],
+        correctOption: 1,
+        starterCode: null,
+        hint: 'Focus on measurable impact, clear engineering reasoning, and trade-offs.',
+        expectedConcepts: ['measurable impact', 'trade-off explanation', 'professional tone'],
+        referenceSolution:
+          'We opted for incremental caching to cut p95 latency by 40%, while keeping memory overhead predictable.',
+        isAiGenerated: true,
+        generatedForVacancyId: vacancy?.id || null,
+        generatorEngine: 'adaptive-template-fallback'
+      });
+    } else if (type === 'test') {
+      generated.push({
+        id: `q_ai_gen_${ts}_${i}`,
+        skillId: target.skillId,
+        type: 'test',
+        difficulty,
+        subtopic: `Кейс вакансії: ${target.name}`,
+        title: `[AI On-the-Spot] Архітектурний вибір для «${vacTitle}» (${target.name})`,
+        prompt: `У проєкті ${company} («${vacTitle}») виникла вимога: «${target.implicitReason}». Який інженерний підхід у напрямку ${target.name} найкраще забезпечить надійність у продакшені?`,
+        options: [
+          `Ігнорувати профілювання та збільшувати таймаути запитів у 10 разів`,
+          `Застосувати вимірювання вузьких місць, валідацію граничних кейсів і модульне покриття ключової логіки в ${target.name}`,
+          `Перенести всю бізнес-логіку в один глобальний синхронний файл без обробки помилок`,
+          `Відмовитися від моніторингу та логування задля економії пам'яті`
+        ],
+        correctOption: 1,
+        starterCode: null,
+        hint: `Подумайте, як команда ${company} зможе підтримувати та масштабувати рішення за напрямом ${target.name}.`,
+        expectedConcepts: [target.name, 'профілювання та метрики', 'обробка граничних випадків'],
+        referenceSolution: `Застосувати вимірювання вузьких місць, валідацію граничних кейсів і модульне покриття ключової логіки в ${target.name}.`,
+        isAiGenerated: true,
+        generatedForVacancyId: vacancy?.id || null,
+        generatorEngine: 'adaptive-template-fallback'
+      });
+    } else if (type === 'theory') {
+      generated.push({
+        id: `q_ai_gen_${ts}_${i}`,
+        skillId: target.skillId,
+        type: 'theory',
+        difficulty,
+        subtopic: `Глибокий розбір: ${gapHint}`,
+        title: `[AI On-the-Spot] Проєктування рішення «${target.name}» для ${company}`,
+        prompt: `На співбесіді на позицію «${vacTitle}» тімлід запитує: як би ви організували підсистему з опорою на «${target.name}» з огляду на вимогу «${target.implicitReason}»? Опишіть архітектуру, потенційні вузькі місця (bottlenecks) та способи тестування.`,
+        options: null,
+        correctOption: null,
+        starterCode: null,
+        hint: `Згадайте про масштабування, обробку помилок, моніторинг та компроміси (trade-offs) у ${target.name}.`,
+        expectedConcepts: ['архітектура рішення', 'вузькі місця (bottlenecks)', 'обробка помилок', 'тестування та метрики'],
+        referenceSolution: `Для «${vacTitle}» варто декомпозувати модуль ${target.name}, визначити критичні вузькі місця через метрики/профілювання, закласти коректну обробку помилок та покрити граничні сценарії автоматизованими тестами.`,
+        isAiGenerated: true,
+        generatedForVacancyId: vacancy?.id || null,
+        generatorEngine: 'adaptive-template-fallback'
+      });
+    } else {
+      generated.push({
+        id: `q_ai_gen_${ts}_${i}`,
+        skillId: target.skillId,
+        type: 'coding',
+        difficulty,
+        subtopic: `Практичний кейс: ${target.name}`,
+        title: `[AI On-the-Spot] Практичне завдання для «${vacTitle}» (${target.name})`,
+        prompt: `Реалізуйте функцію evaluateVacancySignal(items, threshold), яка фільтрує метрики модуля «${target.name}» вище порогу threshold, повертає відсортовані за спаданням елементи та безпечно обробляє порожній масив (захист від edge cases).`,
+        options: null,
+        correctOption: null,
+        starterCode: `function evaluateVacancySignal(items = [], threshold = 0.75) {\n  // TODO: перевірте вхідний масив, відфільтруйте score >= threshold\n  // та відсортуйте за спаданням score без мутації вихідного масиву\n}`,
+        hint: 'Перевірте Array.isArray(items), використайте .filter() і [...filtered].sort((a, b) => b.score - a.score).',
+        expectedConcepts: ['перевірка вхідних даних', 'filter за порогом', 'sort без мутації', 'повернення результату'],
+        referenceSolution: `function evaluateVacancySignal(items = [], threshold = 0.75) {\n  if (!Array.isArray(items) || items.length === 0) return [];\n  return items\n    .filter((item) => Number(item?.score) >= threshold)\n    .sort((a, b) => b.score - a.score);\n}`,
+        isAiGenerated: true,
+        generatedForVacancyId: vacancy?.id || null,
+        generatorEngine: 'adaptive-template-fallback'
+      });
+    }
+  }
+
+  return generated;
+}

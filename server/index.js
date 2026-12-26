@@ -12,6 +12,7 @@ import {
   syncUserToSupabase,
   syncUserSkillToSupabase,
   syncVacancyToSupabase,
+  syncQuestionToSupabase,
   syncWeeklyHistoryToSupabase,
   syncInterviewSessionToSupabase
 } from './db/adapter.js';
@@ -26,7 +27,8 @@ import {
   parseVacancyWithLLM,
   evaluateCandidateAnswer,
   extractSkillsFromBio,
-  generateCandidateCV
+  generateCandidateCV,
+  generateVacancyQuestionsWithLLM
 } from './services/geminiService.js';
 import {
   hashPassword,
@@ -476,6 +478,54 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
   res.json({
     ...payload,
     parsedVacancyJson: parsedVacancy
+  });
+});
+
+app.post('/api/questions/generate', requireAuth, async (req, res) => {
+  const { vacancyId = null, skillId = null, count = 4 } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const vacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+
+  if (!vacancy) {
+    return res.status(404).json({ error: 'Вакансію для генерації питань не знайдено.' });
+  }
+
+  const targetSkill =
+    skillId && skillId !== 'ALL' ? db.skills.find((s) => s.id === skillId) || null : null;
+
+  const evaluatedSkills = getEvaluatedUserSkills(user.id);
+  const { questions: generatedQuestions, engine } = await generateVacancyQuestionsWithLLM({
+    vacancy,
+    targetSkill,
+    userSkills: evaluatedSkills,
+    skillsCatalog: db.skills,
+    existingQuestions: db.questions,
+    count
+  });
+
+  // Додаємо згенеровані питання на початок пулу та прив'язуємо до вакансії
+  db.questions.unshift(...generatedQuestions);
+  const newIds = generatedQuestions.map((q) => q.id);
+  vacancy.matchedQuestionIds = [
+    ...newIds,
+    ...(vacancy.matchedQuestionIds || []).filter((id) => !newIds.includes(id))
+  ];
+
+  await Promise.all([
+    ...generatedQuestions.map((q) => syncQuestionToSupabase(q)),
+    syncVacancyToSupabase(vacancy)
+  ]);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.status(201).json({
+    ...buildBootstrapPayload(user.id, vacancy.id),
+    generatedQuestions,
+    generatorEngine: engine
   });
 });
 

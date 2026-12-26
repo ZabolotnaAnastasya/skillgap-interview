@@ -7,7 +7,8 @@ import {
 } from './services/mathModel.js';
 import {
   parseVacancyWithLLM,
-  evaluateCandidateAnswer
+  evaluateCandidateAnswer,
+  generateVacancyQuestionsWithLLM
 } from './services/geminiService.js';
 import {
   hashPassword,
@@ -151,6 +152,28 @@ const summary = generateMeetSummary({ session: meetSess });
 assert.equal(summary.turnsCount, 1, 'У підсумку має бути враховано 1 відповідь');
 console.log(
   `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%)`
+);
+
+// Тест 9: On-the-spot AI генерація питань під обрану вакансію
+const genResult = await generateVacancyQuestionsWithLLM({
+  vacancy: SEED_VACANCIES[3],
+  userSkills: [],
+  skillsCatalog: SEED_SKILLS,
+  existingQuestions: SEED_QUESTIONS,
+  count: 4
+});
+assert.equal(genResult.questions.length, 4, 'Генератор має повернути рівно 4 нових питання');
+const allowedVacancySkillIds = new Set(SEED_VACANCIES[3].requiredSkills.map((rs) => rs.skillId));
+for (const gq of genResult.questions) {
+  assert.ok(gq.id.startsWith('q_ai_gen_'), 'Згенероване питання має мати префікс q_ai_gen_');
+  assert.ok(allowedVacancySkillIds.has(gq.skillId), 'Скіл питання має відповідати вимогам вакансії');
+  assert.ok(gq.title && gq.prompt && gq.hint, 'Питання має містити заголовок, умову та підказку');
+  if (gq.type === 'test' || gq.type === 'english_test') {
+    assert.ok(Array.isArray(gq.options) && gq.options.length >= 2, 'Тест має містити варіанти відповіді');
+  }
+}
+console.log(
+  `✅ Тест 9 пройдено: On-the-spot генерація створила ${genResult.questions.length} унікальних питань (${genResult.engine})`
 );
 
 console.log('🎉 Усі тести системи успішно пройдено!');
