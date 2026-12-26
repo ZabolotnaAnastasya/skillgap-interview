@@ -4,6 +4,7 @@ import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import VacancySelect from '../components/VacancySelect.jsx';
 import { apiFetch } from '../services/api.js';
 import {
+  computeSmartCvSectionOrder,
   downloadCvDocxFile,
   formatDisplayUrl,
   normalizeSkillCapitalization,
@@ -285,6 +286,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
 
   const [showBuilder, setShowBuilder] = useState(true);
   const [showRecruiterTips, setShowRecruiterTips] = useState(false);
+  const [autoPackPages, setAutoPackPages] = useState(true);
   const [extraHardSkillInput, setExtraHardSkillInput] = useState('');
   const [photoError, setPhotoError] = useState(null);
   const [petTechFilter, setPetTechFilter] = useState('ALL');
@@ -622,7 +624,8 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
     publications: cvDraft.publications || [],
     achievements: cvDraft.achievements || [],
     volunteering: cvDraft.volunteering || [],
-    softSkills: cvDraft.softSkills || []
+    softSkills: cvDraft.softSkills || [],
+    autoPackPages
   });
 
   const handleDownloadDocx = () => {
@@ -749,6 +752,15 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                   : ''}
               </span>
             )}
+            <button
+              type="button"
+              className={autoPackPages ? 'btn-primary' : 'btn-secondary'}
+              style={{ padding: '6px 11px', fontSize: '0.78rem' }}
+              onClick={() => setAutoPackPages((v) => !v)}
+              title="Якщо великий блок не влазить на 1-шу сторінку — підтягує наступний компактний блок, щоб не лишати пів сторінки порожніми"
+            >
+              📐 Автокомпоновка: {autoPackPages ? 'ON' : 'OFF'}
+            </button>
             <button
               type="button"
               className={showBuilder ? 'btn-primary' : 'btn-secondary'}
@@ -1815,225 +1827,212 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
             </div>
           </div>
 
-          {/* SUMMARY */}
-          {exportReadyCv.sections.summary && exportReadyCv.summary && (
-            <section className="cv-section-block cv-section-keep-together">
-              <h3 className="cv-section-heading">Summary</h3>
-              <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
-                <HighlightedText text={exportReadyCv.summary} keywords={effectiveKeywords} />
-              </p>
-            </section>
-          )}
-
-          {/* HARD SKILLS */}
-          {exportReadyCv.sections.hardSkills && exportReadyCv.includedHardSkills.length > 0 && (
-            <section className="cv-section-block cv-section-keep-together">
-              <h3 className="cv-section-heading">Hard Skills</h3>
-              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.75, color: 'var(--text-main)' }}>
-                <HighlightedText
-                  text={exportReadyCv.includedHardSkills
-                    .map((s) => normalizeSkillCapitalization(s))
-                    .join('  •  ')}
-                  keywords={effectiveKeywords}
-                />
-              </p>
-            </section>
-          )}
-
-          {/* EXPERIENCE */}
-          {exportReadyCv.sections.experience &&
-            exportReadyCv.experienceItems.some((e) => e.enabled !== false) && (
-              <section className="cv-section-block">
-                <h3 className="cv-section-heading">Experience</h3>
-                {exportReadyCv.experienceItems
-                  .filter((e) => e.enabled !== false)
-                  .map((proj) => (
-                    <div key={proj.id} className="cv-exp-entry">
-                      <div className="page-header-row" style={{ marginBottom: '6px' }}>
-                        <strong style={{ fontSize: '0.98rem', color: 'var(--heading-color)' }}>
-                          {proj.roleTitle}
-                        </strong>
-                        {proj.period && (
-                          <span style={{ fontSize: '0.82rem', color: 'var(--slate-500)', fontWeight: 600 }}>
-                            {proj.period}
-                          </span>
-                        )}
-                      </div>
-                      <ul
-                        style={{
-                          margin: '0 0 8px',
-                          paddingLeft: '20px',
-                          fontSize: '0.89rem',
-                          lineHeight: 1.65,
-                          color: 'var(--text-main)'
-                        }}
-                      >
-                        {(proj.bullets || []).map((b, j) => (
-                          <li key={j} style={{ marginBottom: '5px' }}>
-                            <HighlightedText text={b} keywords={effectiveKeywords} />
+          {/* Рендеримо розділи у розумному порядку First-Fit (якщо великий блок не влазить — підтягується компактний наступний!) */}
+          {(() => {
+            const orderedKeys = computeSmartCvSectionOrder(exportReadyCv, autoPackPages);
+            const sectionNodes = {
+              summary: exportReadyCv.sections.summary && exportReadyCv.summary && (
+                <section key="summary" className="cv-section-block cv-section-keep-together">
+                  <h3 className="cv-section-heading">Summary</h3>
+                  <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
+                    <HighlightedText text={exportReadyCv.summary} keywords={effectiveKeywords} />
+                  </p>
+                </section>
+              ),
+              hardSkills: exportReadyCv.sections.hardSkills && exportReadyCv.includedHardSkills.length > 0 && (
+                <section key="hardSkills" className="cv-section-block cv-section-keep-together">
+                  <h3 className="cv-section-heading">Hard Skills</h3>
+                  <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.75, color: 'var(--text-main)' }}>
+                    <HighlightedText
+                      text={exportReadyCv.includedHardSkills
+                        .map((s) => normalizeSkillCapitalization(s))
+                        .join('  •  ')}
+                      keywords={effectiveKeywords}
+                    />
+                  </p>
+                </section>
+              ),
+              experience: exportReadyCv.sections.experience &&
+                exportReadyCv.experienceItems.some((e) => e.enabled !== false) && (
+                  <section key="experience" className="cv-section-block">
+                    <h3 className="cv-section-heading">Experience</h3>
+                    {exportReadyCv.experienceItems
+                      .filter((e) => e.enabled !== false)
+                      .map((proj) => (
+                        <div key={proj.id} className="cv-exp-entry">
+                          <div className="page-header-row cv-exp-header" style={{ marginBottom: '6px' }}>
+                            <strong style={{ fontSize: '0.98rem', color: 'var(--heading-color)' }}>
+                              {proj.roleTitle}
+                            </strong>
+                            {proj.period && (
+                              <span style={{ fontSize: '0.82rem', color: 'var(--slate-500)', fontWeight: 600 }}>
+                                {proj.period}
+                              </span>
+                            )}
+                          </div>
+                          <ul
+                            style={{
+                              margin: '0 0 8px',
+                              paddingLeft: '20px',
+                              fontSize: '0.89rem',
+                              lineHeight: 1.65,
+                              color: 'var(--text-main)'
+                            }}
+                          >
+                            {(proj.bullets || []).map((b, j) => (
+                              <li key={j} style={{ marginBottom: '5px' }}>
+                                <HighlightedText text={b} keywords={effectiveKeywords} />
+                              </li>
+                            ))}
+                          </ul>
+                          {proj.techStack && (
+                            <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)' }}>
+                              <strong>Tech stack: </strong>
+                              <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </section>
+                ),
+              petProjects: exportReadyCv.sections.petProjects &&
+                exportReadyCv.petProjects.some((p) => p.enabled !== false && p.title.trim()) && (
+                  <section key="petProjects" className="cv-section-block">
+                    <h3 className="cv-section-heading">Pet Projects & Live Demos</h3>
+                    {exportReadyCv.petProjects
+                      .filter((p) => p.enabled !== false && p.title.trim())
+                      .map((proj) => (
+                        <div key={proj.id} className="cv-exp-entry">
+                          <strong
+                            className="cv-exp-header"
+                            style={{ display: 'block', fontSize: '0.96rem', color: 'var(--heading-color)', marginBottom: '4px' }}
+                          >
+                            {proj.title}
+                          </strong>
+                          {proj.description && (
+                            <p style={{ margin: '0 0 6px', fontSize: '0.89rem', lineHeight: 1.6, color: 'var(--text-main)' }}>
+                              <HighlightedText text={proj.description} keywords={effectiveKeywords} />
+                            </p>
+                          )}
+                          {proj.techStack && (
+                            <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)', marginBottom: '4px' }}>
+                              <strong>Tech stack: </strong>
+                              <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
+                            </div>
+                          )}
+                          {(proj.repoUrl || proj.demoUrl) && (
+                            <div style={{ fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              {proj.repoUrl && (
+                                <div>
+                                  <strong>GitHub: </strong>
+                                  <span className="cv-plain-url">{formatDisplayUrl(proj.repoUrl)}</span>
+                                </div>
+                              )}
+                              {proj.demoUrl && (
+                                <div>
+                                  <strong>Live Demo: </strong>
+                                  <span className="cv-plain-url">{formatDisplayUrl(proj.demoUrl)}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </section>
+                ),
+              education: exportReadyCv.sections.education &&
+                exportReadyCv.educationItems.some((e) => e.enabled !== false && e.text.trim()) && (
+                  <section key="education" className="cv-section-block">
+                    <h3 className="cv-section-heading">Education & Certifications</h3>
+                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                      {exportReadyCv.educationItems
+                        .filter((e) => e.enabled !== false && e.text.trim())
+                        .map((ed) => (
+                          <li key={ed.id} style={{ marginBottom: '5px' }}>
+                            <HighlightedText text={ed.text} keywords={effectiveKeywords} />
+                            {ed.link && <span className="cv-plain-url"> — {formatDisplayUrl(ed.link)}</span>}
                           </li>
                         ))}
-                      </ul>
-                      {proj.techStack && (
-                        <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)' }}>
-                          <strong>Tech stack: </strong>
-                          <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-              </section>
-            )}
-
-          {/* PET PROJECTS & LIVE DEMOS (посилання текстом + стек технологій!) */}
-          {exportReadyCv.sections.petProjects &&
-            exportReadyCv.petProjects.some((p) => p.enabled !== false && p.title.trim()) && (
-              <section className="cv-section-block">
-                <h3 className="cv-section-heading">Pet Projects & Live Demos</h3>
-                {exportReadyCv.petProjects
-                  .filter((p) => p.enabled !== false && p.title.trim())
-                  .map((proj) => (
-                    <div key={proj.id} className="cv-exp-entry">
-                      <strong style={{ display: 'block', fontSize: '0.96rem', color: 'var(--heading-color)', marginBottom: '4px' }}>
-                        {proj.title}
-                      </strong>
-                      {proj.description && (
-                        <p style={{ margin: '0 0 6px', fontSize: '0.89rem', lineHeight: 1.6, color: 'var(--text-main)' }}>
-                          <HighlightedText text={proj.description} keywords={effectiveKeywords} />
-                        </p>
-                      )}
-                      {proj.techStack && (
-                        <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)', marginBottom: '4px' }}>
-                          <strong>Tech stack: </strong>
-                          <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
-                        </div>
-                      )}
-                      {(proj.repoUrl || proj.demoUrl) && (
-                        <div style={{ fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          {proj.repoUrl && (
-                            <div>
-                              <strong>GitHub: </strong>
-                              <span className="cv-plain-url">{formatDisplayUrl(proj.repoUrl)}</span>
-                            </div>
-                          )}
-                          {proj.demoUrl && (
-                            <div>
-                              <strong>Live Demo: </strong>
-                              <span className="cv-plain-url">{formatDisplayUrl(proj.demoUrl)}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-              </section>
-            )}
-
-          {/* EDUCATION & CERTIFICATIONS */}
-          {exportReadyCv.sections.education &&
-            exportReadyCv.educationItems.some((e) => e.enabled !== false && e.text.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Education & Certifications</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
-                  {exportReadyCv.educationItems
-                    .filter((e) => e.enabled !== false && e.text.trim())
-                    .map((ed) => (
-                      <li key={ed.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={ed.text} keywords={effectiveKeywords} />
-                        {ed.link && (
-                          <span className="cv-plain-url"> — {formatDisplayUrl(ed.link)}</span>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
-
-          {/* LANGUAGES */}
-          {exportReadyCv.sections.languages &&
-            exportReadyCv.languages.some((l) => l.enabled !== false && l.name.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Languages</h3>
-                <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
-                  {exportReadyCv.languages
-                    .filter((l) => l.enabled !== false && l.name.trim())
-                    .map((l) => `${l.name} — ${l.level}`)
-                    .join('   •   ')}
-                </p>
-              </section>
-            )}
-
-          {/* PUBLICATIONS & CONFERENCES (посилання текстом, якщо є) */}
-          {exportReadyCv.sections.publications &&
-            exportReadyCv.publications.some((p) => p.enabled !== false && p.title.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Publications & Conferences</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
-                  {exportReadyCv.publications
-                    .filter((p) => p.enabled !== false && p.title.trim())
-                    .map((pub) => (
-                      <li key={pub.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={pub.title} keywords={effectiveKeywords} />
-                        {pub.link && (
-                          <span className="cv-plain-url"> — {formatDisplayUrl(pub.link)}</span>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
-
-          {/* ACHIEVEMENTS */}
-          {exportReadyCv.sections.achievements &&
-            exportReadyCv.achievements.some((a) => a.enabled !== false && a.text.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Achievements</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
-                  {exportReadyCv.achievements
-                    .filter((a) => a.enabled !== false && a.text.trim())
-                    .map((ach) => (
-                      <li key={ach.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={ach.text} keywords={effectiveKeywords} />
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
-
-          {/* VOLUNTEERING & COMMUNITY */}
-          {exportReadyCv.sections.volunteering &&
-            exportReadyCv.volunteering.some((v) => v.enabled !== false && v.text.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Volunteering & Community</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
-                  {exportReadyCv.volunteering
-                    .filter((v) => v.enabled !== false && v.text.trim())
-                    .map((vol) => (
-                      <li key={vol.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={vol.text} keywords={effectiveKeywords} />
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
-
-          {/* SOFT SKILLS */}
-          {exportReadyCv.sections.softSkills &&
-            exportReadyCv.softSkills.some((s) => s.enabled !== false && s.name.trim()) && (
-              <section className="cv-section-block cv-section-keep-together">
-                <h3 className="cv-section-heading">Soft Skills</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
-                  {exportReadyCv.softSkills
-                    .filter((s) => s.enabled !== false && s.name.trim())
-                    .map((sf) => (
-                      <li key={sf.id} style={{ marginBottom: '5px' }}>
-                        <strong>{sf.name}</strong>
-                        {sf.proof ? ` — ${sf.proof}` : ''}
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
+                    </ul>
+                  </section>
+                ),
+              languages: exportReadyCv.sections.languages &&
+                exportReadyCv.languages.some((l) => l.enabled !== false && l.name.trim()) && (
+                  <section key="languages" className="cv-section-block cv-section-keep-together">
+                    <h3 className="cv-section-heading">Languages</h3>
+                    <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
+                      {exportReadyCv.languages
+                        .filter((l) => l.enabled !== false && l.name.trim())
+                        .map((l) => `${l.name} — ${l.level}`)
+                        .join('   •   ')}
+                    </p>
+                  </section>
+                ),
+              publications: exportReadyCv.sections.publications &&
+                exportReadyCv.publications.some((p) => p.enabled !== false && p.title.trim()) && (
+                  <section key="publications" className="cv-section-block">
+                    <h3 className="cv-section-heading">Publications & Conferences</h3>
+                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                      {exportReadyCv.publications
+                        .filter((p) => p.enabled !== false && p.title.trim())
+                        .map((pub) => (
+                          <li key={pub.id} style={{ marginBottom: '5px' }}>
+                            <HighlightedText text={pub.title} keywords={effectiveKeywords} />
+                            {pub.link && <span className="cv-plain-url"> — {formatDisplayUrl(pub.link)}</span>}
+                          </li>
+                        ))}
+                    </ul>
+                  </section>
+                ),
+              achievements: exportReadyCv.sections.achievements &&
+                exportReadyCv.achievements.some((a) => a.enabled !== false && a.text.trim()) && (
+                  <section key="achievements" className="cv-section-block">
+                    <h3 className="cv-section-heading">Achievements</h3>
+                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                      {exportReadyCv.achievements
+                        .filter((a) => a.enabled !== false && a.text.trim())
+                        .map((ach) => (
+                          <li key={ach.id} style={{ marginBottom: '5px' }}>
+                            <HighlightedText text={ach.text} keywords={effectiveKeywords} />
+                          </li>
+                        ))}
+                    </ul>
+                  </section>
+                ),
+              volunteering: exportReadyCv.sections.volunteering &&
+                exportReadyCv.volunteering.some((v) => v.enabled !== false && v.text.trim()) && (
+                  <section key="volunteering" className="cv-section-block">
+                    <h3 className="cv-section-heading">Volunteering & Community</h3>
+                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                      {exportReadyCv.volunteering
+                        .filter((v) => v.enabled !== false && v.text.trim())
+                        .map((vol) => (
+                          <li key={vol.id} style={{ marginBottom: '5px' }}>
+                            <HighlightedText text={vol.text} keywords={effectiveKeywords} />
+                          </li>
+                        ))}
+                    </ul>
+                  </section>
+                ),
+              softSkills: exportReadyCv.sections.softSkills &&
+                exportReadyCv.softSkills.some((s) => s.enabled !== false && s.name.trim()) && (
+                  <section key="softSkills" className="cv-section-block">
+                    <h3 className="cv-section-heading">Soft Skills</h3>
+                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                      {exportReadyCv.softSkills
+                        .filter((s) => s.enabled !== false && s.name.trim())
+                        .map((sf) => (
+                          <li key={sf.id} style={{ marginBottom: '5px' }}>
+                            <strong>{sf.name}</strong>
+                            {sf.proof ? ` — ${sf.proof}` : ''}
+                          </li>
+                        ))}
+                    </ul>
+                  </section>
+                )
+            };
+            return orderedKeys.map((k) => sectionNodes[k]).filter(Boolean);
+          })()}
         </div>
       </div>
 

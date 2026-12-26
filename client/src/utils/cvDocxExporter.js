@@ -240,10 +240,156 @@ function parseDataUrlImage(dataUrl) {
 }
 
 function wPhotoParagraph(rId) {
-  // 85px x 85px (~809625 EMU)
-  const cx = 850000;
-  const cy = 850000;
+  // 132px x 132px (~1275000 EMU — на 50% більше фото)
+  const cx = 1275000;
+  const cy = 1275000;
   return `<w:p><w:pPr><w:spacing w:before="0" w:after="100"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Candidate Photo"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="photo"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+export const DEFAULT_CV_SECTION_ORDER = [
+  'summary',
+  'hardSkills',
+  'experience',
+  'petProjects',
+  'education',
+  'languages',
+  'publications',
+  'achievements',
+  'volunteering',
+  'softSkills'
+];
+
+/**
+ * Оцінює приблизну висоту секції CV в умовних одиницях сторінки A4 (100 = 1 повна сторінка)
+ */
+function estimateSectionHeightUnits(key, cvState) {
+  switch (key) {
+    case 'summary':
+      return String(cvState.summary || '').trim()
+        ? 10 + Math.ceil(String(cvState.summary || '').length / 95) * 3.8
+        : 0;
+    case 'hardSkills':
+      return (cvState.includedHardSkills || []).length > 0
+        ? 9 + Math.ceil((cvState.includedHardSkills || []).join(' • ').length / 85) * 3.8
+        : 0;
+    case 'experience': {
+      const items = (cvState.experienceItems || []).filter((e) => e.enabled !== false);
+      if (items.length === 0) return 0;
+      return (
+        8 +
+        items.reduce((sum, item) => {
+          const bullets = Array.isArray(item.bullets)
+            ? item.bullets
+            : String(item.bulletsText || '')
+                .split('\n')
+                .filter((l) => l.trim());
+          return sum + 10 + bullets.length * 5.2 + (item.techStack ? 5 : 0);
+        }, 0)
+      );
+    }
+    case 'petProjects': {
+      const items = (cvState.petProjects || []).filter((p) => p.enabled !== false && p.title?.trim());
+      if (items.length === 0) return 0;
+      return (
+        8 +
+        items.reduce(
+          (sum, p) =>
+            sum + 10 + Math.ceil(String(p.description || '').length / 95) * 3.8 + (p.techStack ? 4.5 : 0) + (p.repoUrl ? 3.5 : 0) + (p.demoUrl ? 3.5 : 0),
+          0
+        )
+      );
+    }
+    case 'education': {
+      const items = (cvState.educationItems || []).filter((e) => e.enabled !== false && e.text?.trim());
+      return items.length > 0 ? 8 + items.length * 5.2 : 0;
+    }
+    case 'languages': {
+      const items = (cvState.languages || []).filter((l) => l.enabled !== false && l.name?.trim());
+      return items.length > 0 ? 11 : 0;
+    }
+    case 'publications': {
+      const items = (cvState.publications || []).filter((p) => p.enabled !== false && p.title?.trim());
+      return items.length > 0 ? 8 + items.length * 5.5 : 0;
+    }
+    case 'achievements': {
+      const items = (cvState.achievements || []).filter((a) => a.enabled !== false && a.text?.trim());
+      return items.length > 0 ? 8 + items.length * 5 : 0;
+    }
+    case 'volunteering': {
+      const items = (cvState.volunteering || []).filter((v) => v.enabled !== false && v.text?.trim());
+      return items.length > 0 ? 8 + items.length * 5 : 0;
+    }
+    case 'softSkills': {
+      const items = (cvState.softSkills || []).filter((s) => s.enabled !== false && s.name?.trim());
+      return items.length > 0 ? 8 + items.length * 5.2 : 0;
+    }
+    default:
+      return 12;
+  }
+}
+
+/**
+ * Алгоритм First-Fit компоновки секцій CV на сторінки A4:
+ * Якщо наступний блок завеликий для залишку сторінки — підтягує наступний компактний блок,
+ * який влазить у вільне місце, щоб не залишати пів сторінки порожніми!
+ */
+export function computeSmartCvSectionOrder(cvState, autoPack = true) {
+  if (!autoPack) return DEFAULT_CV_SECTION_ORDER;
+
+  const fixedTop = ['summary', 'hardSkills'];
+  const headerUnits = cvState.photoDataUrl ? 26 : 19;
+  let remainingOnPage = 100 - headerUnits;
+
+  const ordered = [];
+  for (const key of fixedTop) {
+    ordered.push(key);
+    if (cvState.sections?.[key]) {
+      remainingOnPage -= estimateSectionHeightUnits(key, cvState);
+    }
+  }
+
+  const queue = DEFAULT_CV_SECTION_ORDER.filter((k) => !fixedTop.includes(k));
+  const used = new Set();
+
+  while (used.size < queue.length) {
+    const nextIdx = queue.findIndex((k) => !used.has(k));
+    if (nextIdx === -1) break;
+    const key = queue[nextIdx];
+
+    const h = cvState.sections?.[key] ? estimateSectionHeightUnits(key, cvState) : 0;
+    if (h <= 0) {
+      used.add(key);
+      ordered.push(key);
+      continue;
+    }
+
+    if (h <= remainingOnPage || remainingOnPage >= 82) {
+      used.add(key);
+      ordered.push(key);
+      remainingOnPage = Math.max(0, remainingOnPage - h);
+      if (remainingOnPage < 12) remainingOnPage = 100;
+    } else {
+      // Блок завеликий для залишку сторінки — шукаємо наступний непустий компактний блок, який влазить у вільний простір!
+      const fitKey = queue.find((candidate) => {
+        if (used.has(candidate) || candidate === key || !cvState.sections?.[candidate]) return false;
+        const candH = estimateSectionHeightUnits(candidate, cvState);
+        return candH > 0 && candH <= remainingOnPage;
+      });
+      if (fitKey) {
+        used.add(fitKey);
+        ordered.push(fitKey);
+        remainingOnPage -= estimateSectionHeightUnits(fitKey, cvState);
+      } else {
+        // Жоден компактний блок не вліз — переходимо на нову сторінку й малюємо великий блок
+        remainingOnPage = 100;
+        used.add(key);
+        ordered.push(key);
+        remainingOnPage = Math.max(0, remainingOnPage - (h % 100 || h));
+      }
+    }
+  }
+
+  return ordered;
 }
 
 /**
@@ -312,165 +458,173 @@ export function buildCvDocxBytes({
     );
   }
 
-  // SUMMARY
-  if (cvState.sections.summary && cvState.summary) {
-    blocks.push(wSectionTitle('Summary'));
-    blocks.push(wKeywordParagraph(cvState.summary, keywords, { spaceAfter: 120 }));
-  }
+  const appendSection = {
+    summary: () => {
+      if (cvState.sections.summary && cvState.summary) {
+        blocks.push(wSectionTitle('Summary'));
+        blocks.push(wKeywordParagraph(cvState.summary, keywords, { spaceAfter: 120 }));
+      }
+    },
+    hardSkills: () => {
+      if (cvState.sections.hardSkills && (cvState.includedHardSkills || []).length > 0) {
+        blocks.push(wSectionTitle('Hard Skills'));
+        const formattedSkills = cvState.includedHardSkills
+          .map((s) => normalizeSkillCapitalization(s))
+          .filter(Boolean)
+          .join('  •  ');
+        blocks.push(wKeywordParagraph(formattedSkills, keywords, { spaceAfter: 120 }));
+      }
+    },
+    experience: () => {
+      const enabledExp = (cvState.experienceItems || []).filter((item) => item.enabled !== false);
+      if (cvState.sections.experience && enabledExp.length > 0) {
+        blocks.push(wSectionTitle('Experience & Projects'));
+        for (const exp of enabledExp) {
+          const cleanBullets = (exp.bullets || []).filter((b) => String(b || '').trim());
+          blocks.push(
+            wParagraph(
+              wRun(exp.roleTitle || 'Project / Role', { bold: true, size: 22, color: '0F172A' }) +
+                (exp.period ? wRun(`   (${exp.period})`, { italic: true, size: 20, color: '64748B' }) : ''),
+              { spaceBefore: 180, spaceAfter: 65, keepNext: cleanBullets.length > 0 || Boolean(exp.techStack) }
+            )
+          );
+          cleanBullets.forEach((b, bIdx) => {
+            const keepWithTitle = cleanBullets.length <= 2 && bIdx === 0 && Boolean(exp.techStack);
+            blocks.push(wBullet(b, keywords, { keepNext: keepWithTitle }));
+          });
+          if (exp.techStack) {
+            blocks.push(
+              wParagraph(
+                wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
+                  splitTextWithBoldKeywords(exp.techStack, keywords)
+                    .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
+                    .join(''),
+                { spaceBefore: 40, spaceAfter: 160, keepNext: false }
+              )
+            );
+          }
+        }
+      }
+    },
+    petProjects: () => {
+      const enabledPetProjects = (cvState.petProjects || []).filter((p) => p.enabled !== false && p.title);
+      if (cvState.sections.petProjects && enabledPetProjects.length > 0) {
+        blocks.push(wSectionTitle('Pet Projects & Live Demos'));
+        for (const proj of enabledPetProjects) {
+          const projLinks = [
+            proj.repoUrl ? `Repo: ${formatDisplayUrl(proj.repoUrl)}` : '',
+            proj.demoUrl ? `Demo: ${formatDisplayUrl(proj.demoUrl)}` : ''
+          ].filter(Boolean);
+          const hasDesc = Boolean(proj.description);
+          const hasStack = Boolean(proj.techStack);
+          const hasLinks = projLinks.length > 0;
 
-  // HARD SKILLS
-  if (cvState.sections.hardSkills && (cvState.includedHardSkills || []).length > 0) {
-    blocks.push(wSectionTitle('Hard Skills'));
-    const formattedSkills = cvState.includedHardSkills
-      .map((s) => normalizeSkillCapitalization(s))
-      .filter(Boolean)
-      .join('  •  ');
-    blocks.push(wKeywordParagraph(formattedSkills, keywords, { spaceAfter: 120 }));
-  }
-
-  // EXPERIENCE & PROJECTS (збільшені відступи + keepNext щоб жоден блок не рвався сторінкою!)
-  const enabledExp = (cvState.experienceItems || []).filter((item) => item.enabled !== false);
-  if (cvState.sections.experience && enabledExp.length > 0) {
-    blocks.push(wSectionTitle('Experience & Projects'));
-    for (const exp of enabledExp) {
-      const cleanBullets = (exp.bullets || []).filter((b) => String(b || '').trim());
-      blocks.push(
-        wParagraph(
-          wRun(exp.roleTitle || 'Project / Role', { bold: true, size: 22, color: '0F172A' }) +
-            (exp.period ? wRun(`   (${exp.period})`, { italic: true, size: 20, color: '64748B' }) : ''),
-          { spaceBefore: 180, spaceAfter: 65, keepNext: cleanBullets.length > 0 || Boolean(exp.techStack) }
-        )
-      );
-      cleanBullets.forEach((b, bIdx) => {
-        const isLastLine = bIdx === cleanBullets.length - 1 && !exp.techStack;
-        blocks.push(wBullet(b, keywords, { keepNext: !isLastLine }));
-      });
-      if (exp.techStack) {
-        blocks.push(
-          wParagraph(
-            wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
-              splitTextWithBoldKeywords(exp.techStack, keywords)
-                .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
-                .join(''),
-            { spaceBefore: 40, spaceAfter: 160, keepNext: false }
-          )
-        );
+          blocks.push(
+            wParagraph(wRun(proj.title, { bold: true, size: 22, color: '0F172A' }), {
+              spaceBefore: 160,
+              spaceAfter: 45,
+              keepNext: hasDesc || hasStack || hasLinks
+            })
+          );
+          if (hasDesc) {
+            blocks.push(
+              wKeywordParagraph(proj.description, keywords, {
+                spaceBefore: 10,
+                spaceAfter: 55,
+                keepNext: hasStack || hasLinks
+              })
+            );
+          }
+          if (hasStack) {
+            blocks.push(
+              wParagraph(
+                wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
+                  splitTextWithBoldKeywords(proj.techStack, keywords)
+                    .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
+                    .join(''),
+                { spaceBefore: 10, spaceAfter: hasLinks ? 45 : 140, keepNext: hasLinks }
+              )
+            );
+          }
+          if (hasLinks) {
+            blocks.push(
+              wParagraph(wRun(projLinks.join('   |   '), { size: 19, color: '0369A1' }), {
+                spaceBefore: 10,
+                spaceAfter: 140,
+                keepNext: false
+              })
+            );
+          }
+        }
+      }
+    },
+    education: () => {
+      const enabledEdu = (cvState.educationItems || []).filter((item) => item.enabled !== false && item.text);
+      if (cvState.sections.education && enabledEdu.length > 0) {
+        blocks.push(wSectionTitle('Education & Certifications'));
+        for (const ed of enabledEdu) {
+          const edLine = ed.link ? `${ed.text} (${formatDisplayUrl(ed.link)})` : ed.text;
+          blocks.push(wBullet(edLine, keywords));
+        }
+      }
+    },
+    languages: () => {
+      const enabledLanguages = (cvState.languages || []).filter((l) => l.enabled !== false && l.name);
+      if (cvState.sections.languages && enabledLanguages.length > 0) {
+        blocks.push(wSectionTitle('Languages'));
+        const langLine = enabledLanguages.map((l) => `${l.name} — ${l.level}`).join('   •   ');
+        blocks.push(wParagraph(wRun(langLine, { size: 21, color: '1E293B' }), { spaceBefore: 30, spaceAfter: 100 }));
+      }
+    },
+    publications: () => {
+      const enabledPubs = (cvState.publications || []).filter((item) => item.enabled !== false && item.title);
+      if (cvState.sections.publications && enabledPubs.length > 0) {
+        blocks.push(wSectionTitle('Publications & Conferences'));
+        for (const pub of enabledPubs) {
+          const line = pub.link ? `${pub.title} — ${formatDisplayUrl(pub.link)}` : pub.title;
+          blocks.push(wBullet(line, keywords));
+        }
+      }
+    },
+    achievements: () => {
+      const enabledAch = (cvState.achievements || []).filter((item) => item.enabled !== false && item.text);
+      if (cvState.sections.achievements && enabledAch.length > 0) {
+        blocks.push(wSectionTitle('Achievements'));
+        for (const ach of enabledAch) {
+          blocks.push(wBullet(ach.text, keywords));
+        }
+      }
+    },
+    volunteering: () => {
+      const enabledVol = (cvState.volunteering || []).filter((v) => v.enabled !== false && v.text);
+      if (cvState.sections.volunteering && enabledVol.length > 0) {
+        blocks.push(wSectionTitle('Volunteering & Community'));
+        for (const v of enabledVol) {
+          blocks.push(wBullet(v.text, keywords));
+        }
+      }
+    },
+    softSkills: () => {
+      const enabledSoft = (cvState.softSkills || []).filter((item) => item.enabled !== false);
+      if (cvState.sections.softSkills && enabledSoft.length > 0) {
+        blocks.push(wSectionTitle('Soft Skills'));
+        for (const sf of enabledSoft) {
+          blocks.push(
+            wParagraph(
+              wRun('•  ', { bold: true, size: 21, color: '0284C7' }) +
+                wRun(`${sf.name} — `, { bold: true, size: 21, color: '0F172A' }) +
+                wRun(sf.proof || '', { size: 21, color: '334155' }),
+              { spaceBefore: 20, spaceAfter: 70 }
+            )
+          );
+        }
       }
     }
-  }
+  };
 
-  // PET PROJECTS & DEMOS (посилання текстом + keepNext щоб блок проєкту не розривався!)
-  const enabledPetProjects = (cvState.petProjects || []).filter((p) => p.enabled !== false && p.title);
-  if (cvState.sections.petProjects && enabledPetProjects.length > 0) {
-    blocks.push(wSectionTitle('Pet Projects & Live Demos'));
-    for (const proj of enabledPetProjects) {
-      const projLinks = [
-        proj.repoUrl ? `Repo: ${formatDisplayUrl(proj.repoUrl)}` : '',
-        proj.demoUrl ? `Demo: ${formatDisplayUrl(proj.demoUrl)}` : ''
-      ].filter(Boolean);
-      const hasDesc = Boolean(proj.description);
-      const hasStack = Boolean(proj.techStack);
-      const hasLinks = projLinks.length > 0;
-
-      blocks.push(
-        wParagraph(wRun(proj.title, { bold: true, size: 22, color: '0F172A' }), {
-          spaceBefore: 160,
-          spaceAfter: 45,
-          keepNext: hasDesc || hasStack || hasLinks
-        })
-      );
-      if (hasDesc) {
-        blocks.push(
-          wKeywordParagraph(proj.description, keywords, {
-            spaceBefore: 10,
-            spaceAfter: 55,
-            keepNext: hasStack || hasLinks
-          })
-        );
-      }
-      if (hasStack) {
-        blocks.push(
-          wParagraph(
-            wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
-              splitTextWithBoldKeywords(proj.techStack, keywords)
-                .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
-                .join(''),
-            { spaceBefore: 10, spaceAfter: hasLinks ? 45 : 140, keepNext: hasLinks }
-          )
-        );
-      }
-      if (hasLinks) {
-        blocks.push(
-          wParagraph(wRun(projLinks.join('   |   '), { size: 19, color: '0369A1' }), {
-            spaceBefore: 10,
-            spaceAfter: 140,
-            keepNext: false
-          })
-        );
-      }
-    }
-  }
-
-  // EDUCATION & CERTIFICATIONS
-  const enabledEdu = (cvState.educationItems || []).filter((item) => item.enabled !== false && item.text);
-  if (cvState.sections.education && enabledEdu.length > 0) {
-    blocks.push(wSectionTitle('Education & Certifications'));
-    for (const ed of enabledEdu) {
-      const edLine = ed.link ? `${ed.text} (${formatDisplayUrl(ed.link)})` : ed.text;
-      blocks.push(wBullet(edLine, keywords));
-    }
-  }
-
-  // LANGUAGES (Мови з рівнем володіння)
-  const enabledLanguages = (cvState.languages || []).filter((l) => l.enabled !== false && l.name);
-  if (cvState.sections.languages && enabledLanguages.length > 0) {
-    blocks.push(wSectionTitle('Languages'));
-    const langLine = enabledLanguages.map((l) => `${l.name} — ${l.level}`).join('   •   ');
-    blocks.push(wParagraph(wRun(langLine, { size: 21, color: '1E293B' }), { spaceBefore: 30, spaceAfter: 100 }));
-  }
-
-  // PUBLICATIONS & CONFERENCES (компактний блок, посилання текстом якщо є)
-  const enabledPubs = (cvState.publications || []).filter((item) => item.enabled !== false && item.title);
-  if (cvState.sections.publications && enabledPubs.length > 0) {
-    blocks.push(wSectionTitle('Publications & Conferences'));
-    for (const pub of enabledPubs) {
-      const line = pub.link ? `${pub.title} — ${formatDisplayUrl(pub.link)}` : pub.title;
-      blocks.push(wBullet(line, keywords));
-    }
-  }
-
-  // ACHIEVEMENTS (стислий блок)
-  const enabledAch = (cvState.achievements || []).filter((item) => item.enabled !== false && item.text);
-  if (cvState.sections.achievements && enabledAch.length > 0) {
-    blocks.push(wSectionTitle('Achievements'));
-    for (const ach of enabledAch) {
-      blocks.push(wBullet(ach.text, keywords));
-    }
-  }
-
-  // VOLUNTEERING / COMMUNITY (опціонально, як у LinkedIn)
-  const enabledVol = (cvState.volunteering || []).filter((v) => v.enabled !== false && v.text);
-  if (cvState.sections.volunteering && enabledVol.length > 0) {
-    blocks.push(wSectionTitle('Volunteering & Community'));
-    for (const v of enabledVol) {
-      blocks.push(wBullet(v.text, keywords));
-    }
-  }
-
-  // SOFT SKILLS (формат: Компетенція — підтвердження)
-  const enabledSoft = (cvState.softSkills || []).filter((item) => item.enabled !== false);
-  if (cvState.sections.softSkills && enabledSoft.length > 0) {
-    blocks.push(wSectionTitle('Soft Skills'));
-    for (const sf of enabledSoft) {
-      blocks.push(
-        wParagraph(
-          wRun('•  ', { bold: true, size: 21, color: '0284C7' }) +
-            wRun(`${sf.name} — `, { bold: true, size: 21, color: '0F172A' }) +
-            wRun(sf.proof || '', { size: 21, color: '334155' }),
-          { spaceBefore: 20, spaceAfter: 70 }
-        )
-      );
-    }
+  const sectionOrder = computeSmartCvSectionOrder(cvState, cvState.autoPackPages !== false);
+  for (const key of sectionOrder) {
+    appendSection[key]?.();
   }
 
   // ================= СТОРІНКА 3: ОФІЦІЙНЕ ПІДТВЕРДЖЕННЯ СКІЛІВ SKYPREP =================
