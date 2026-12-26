@@ -9,8 +9,6 @@ const NOTES_STORAGE_KEY = 'skyprep_interview_notes';
 
 const EMPTY_COMPANY_PROFILE = {
   companyOverview: null,
-  domain: null,
-  techStackAndCulture: null,
   typicalInterviewFormat: null,
   interviewerSpecialization: null,
   openSourceInsights: null
@@ -23,23 +21,13 @@ const COMPANY_PROFILE_FIELDS = [
     multiline: true
   },
   {
-    key: 'domain',
-    label: 'Галузь / Домен',
-    multiline: false
-  },
-  {
-    key: 'techStackAndCulture',
-    label: 'Стек та інженерна культура',
-    multiline: false
-  },
-  {
     key: 'typicalInterviewFormat',
     label: 'Типовий формат співбесід',
     multiline: false
   },
   {
     key: 'interviewerSpecialization',
-    label: 'Посада / спеціалізація інтерв’юера',
+    label: 'Інтерв’юер (ім’я, посада / спеціалізація)',
     multiline: false
   },
   {
@@ -78,7 +66,6 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const activeVacancyObj =
     vacancies.find((v) => v.id === selectedVacancyId) || vacancies[0] || null;
   const [companyName, setCompanyName] = useState(activeVacancyObj?.company || '');
-  const [interviewerInfo, setInterviewerInfo] = useState('');
   const [previousInterviewNotes, setPreviousInterviewNotes] = useState(() =>
     typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : ''
   );
@@ -165,10 +152,8 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       engine: 'client-fallback-na',
       companyProfile: {
         companyOverview: null,
-        domain: vac?.track ? `${vac.track} (за описом вакансії)` : null,
-        techStackAndCulture: null,
         typicalInterviewFormat: previousInterviewNotes ? 'Зазначено у ваших нотатках вище' : null,
-        interviewerSpecialization: interviewerInfo || null,
+        interviewerSpecialization: companyProfile.interviewerSpecialization || null,
         openSourceInsights: null
       },
       possibleProjects: sampleProjects,
@@ -195,7 +180,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         body: JSON.stringify({
           vacancyId: selectedVacancyId,
           companyName,
-          interviewerInfo,
+          interviewerInfo: companyProfile.interviewerSpecialization || '',
           previousInterviewNotes,
           selectedSkillIds: selectedSkillIds.length > 0 ? selectedSkillIds : null
         })
@@ -886,12 +871,26 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
           (codeAnswer ? '[Надіслано код у спільному вікні]' : '(Відповідь)');
 
         const nextEval = {
+          stepNumber: (meetState.evaluations?.length || 0) + 1,
+          questionType: currentStep.type || 'theory',
+          questionTitle: currentStep.title,
+          questionPrompt: currentStep.prompt,
           skillName: currentStep.skillName,
           subtopic: currentStep.subtopic,
+          candidateAnswer: displayText,
+          candidateCode: String(codeAnswer || '').trim() || null,
           scoreRatio: ratio,
+          scorePercent: Math.round(ratio * 100),
           communicationScore: commScore,
           mentionedConcepts: mentioned,
-          missedConcepts: missed
+          missedConcepts: missed,
+          feedback:
+            ratio >= 0.7
+              ? 'Гарна відповідь! Ключові концепти розкрито.'
+              : `Варто звернути увагу на: ${missed.join(', ') || currentStep.subtopic}.`,
+          referenceSolution:
+            currentStep.referenceSolution ||
+            `Сильна відповідь має структуровано розкрити: ${(currentStep.expectedConcepts || []).join(', ') || currentStep.subtopic}.`
         };
 
         setFrownLevel((prev) => {
@@ -1017,6 +1016,8 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       setMeetSummary({
         sessionId: meetState.sessionId,
         vacancyTitle: meetState.vacancyTitle,
+        company: meetState.company,
+        selectedProject: meetState.selectedProject || null,
         language: meetState.language,
         turnsCount: evals.length,
         technicalAccuracy,
@@ -1024,6 +1025,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         overallScore,
         strengths: evals.flatMap((e) => (e.mentionedConcepts || []).map((c) => `${e.skillName}: ${c}`)).slice(0, 6),
         roadmapAdditions: evals.flatMap((e) => (e.missedConcepts || []).map((c) => `${e.skillName}: ${c}`)).slice(0, 6),
+        questionReviews: evals,
         verdict:
           overallScore >= 75
             ? `Сильний виступ (${overallScore}%)! Ви впевнено пояснюєте рішення та працюєте в пошареному вікні коду.`
@@ -1244,10 +1246,18 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
               </button>
             </div>
 
-            <div className="grid-2" style={{ marginBottom: '12px' }}>
-              <div>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '12px',
+                alignItems: 'flex-end',
+                marginBottom: '12px'
+              }}
+            >
+              <div style={{ flex: '1 1 260px' }}>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '5px' }}>
-                  Компанія (для пошуку профілю та проєктів):
+                  Компанія (підтягнуто з обраної вакансії — можна змінити для пошуку досьє):
                 </label>
                 <input
                   type="text"
@@ -1257,18 +1267,22 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                   onChange={(e) => setCompanyName(e.target.value)}
                 />
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '5px' }}>
-                  Інтерв’юер (ім’я або посада, опціонально):
-                </label>
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="Напр., Lead Data Scientist / Engineering Manager"
-                  value={interviewerInfo}
-                  onChange={(e) => setInterviewerInfo(e.target.value)}
-                />
-              </div>
+              {activeVacancyObj && (
+                <div
+                  style={{
+                    flex: '1 1 240px',
+                    padding: '9px 12px',
+                    borderRadius: '10px',
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--sky-200)',
+                    fontSize: '0.8rem',
+                    color: 'var(--slate-700)'
+                  }}
+                >
+                  <strong>📌 Обрана вакансія:</strong> {activeVacancyObj.title} ({activeVacancyObj.track},{' '}
+                  {activeVacancyObj.seniority})
+                </div>
+              )}
             </div>
 
             <div style={{ marginBottom: '14px' }}>
@@ -2004,7 +2018,148 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
             </div>
           </div>
 
-          <div className="inline-action-row" style={{ gap: '10px' }}>
+          {/* Детальний звіт по кожному питанню: твоя відповідь + оцінка + зразок сильної відповіді */}
+          {(meetSummary.questionReviews || []).length > 0 && (
+            <div style={{ marginBottom: '20px' }}>
+              <h3 style={{ margin: '0 0 12px', color: 'var(--heading-color)' }}>
+                📋 Детальний звіт по питаннях співбесіди ({meetSummary.questionReviews.length})
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {meetSummary.questionReviews.map((rev, idx) => {
+                  const scorePct =
+                    typeof rev.scorePercent === 'number'
+                      ? rev.scorePercent
+                      : Math.round((rev.scoreRatio || 0) * 100);
+                  const badgeClass =
+                    scorePct >= 75 ? 'verified' : scorePct >= 55 ? 'claimed' : 'needs_reverification';
+
+                  return (
+                    <div key={idx} className="skill-flag-card" style={{ padding: '14px 16px' }}>
+                      <div className="page-header-row" style={{ marginBottom: '8px', gap: '8px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <span className="skill-category-tag">
+                            Питання #{rev.stepNumber || idx + 1} • {rev.skillName}{' '}
+                            {rev.questionType === 'coding' ? '• 💻 Live Coding' : ''}
+                          </span>
+                          <h4 style={{ margin: '4px 0 0', fontSize: '0.98rem', color: 'var(--heading-color)' }}>
+                            {rev.questionTitle || rev.subtopic}
+                          </h4>
+                        </div>
+                        <div className="inline-action-row" style={{ gap: '6px' }}>
+                          <span className={`status-pill ${badgeClass}`} style={{ fontSize: '0.82rem' }}>
+                            Оцінка: {scorePct}%
+                          </span>
+                          {rev.communicationScore && (
+                            <span className="stage-chip" style={{ fontSize: '0.76rem' }}>
+                              Комунікація: {rev.communicationScore}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {rev.questionPrompt && (
+                        <div
+                          style={{
+                            fontSize: '0.85rem',
+                            color: 'var(--slate-700)',
+                            marginBottom: '10px',
+                            paddingBottom: '8px',
+                            borderBottom: '1px solid var(--sky-200)'
+                          }}
+                        >
+                          <strong>Запитання інтерв’юера:</strong> {rev.questionPrompt}
+                        </div>
+                      )}
+
+                      {/* Відповідь кандидата */}
+                      <div
+                        style={{
+                          background: 'var(--surface-subtle)',
+                          borderRadius: '10px',
+                          padding: '10px 12px',
+                          marginBottom: '10px',
+                          fontSize: '0.86rem'
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, color: 'var(--heading-color)', marginBottom: '4px' }}>
+                          🗣️ Твоя відповідь:
+                        </div>
+                        <div style={{ color: 'var(--text-main)', whiteSpace: 'pre-wrap' }}>
+                          {rev.candidateAnswer || '—'}
+                        </div>
+                        {rev.candidateCode && (
+                          <pre
+                            className="code-editor-field"
+                            style={{ marginTop: '8px', marginBottom: 0, fontSize: '0.78rem', overflowX: 'auto' }}
+                          >
+                            {rev.candidateCode}
+                          </pre>
+                        )}
+                      </div>
+
+                      {/* Коментар і концепти */}
+                      {(rev.feedback || (rev.mentionedConcepts || []).length > 0 || (rev.missedConcepts || []).length > 0) && (
+                        <div style={{ marginBottom: '10px' }}>
+                          {rev.feedback && (
+                            <div style={{ fontSize: '0.84rem', color: 'var(--slate-700)', marginBottom: '6px' }}>
+                              <strong>Коментар:</strong> {rev.feedback}
+                            </div>
+                          )}
+                          <div>
+                            {(rev.mentionedConcepts || []).map((c) => (
+                              <span key={`h-${c}`} className="concept-tag hit" style={{ fontSize: '0.74rem' }}>
+                                ✅ {c}
+                              </span>
+                            ))}
+                            {(rev.missedConcepts || []).map((c) => (
+                              <span key={`m-${c}`} className="concept-tag missed" style={{ fontSize: '0.74rem' }}>
+                                ❌ Пропущено: {c}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Зразок сильної відповіді */}
+                      {rev.referenceSolution && (
+                        <div
+                          style={{
+                            background: 'var(--emerald-100)',
+                            border: '1px solid rgba(5, 150, 105, 0.3)',
+                            borderRadius: '10px',
+                            padding: '10px 12px',
+                            fontSize: '0.84rem',
+                            color: '#065f46'
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                            ✨ Зразок сильної відповіді:
+                          </div>
+                          {rev.questionType === 'coding' ? (
+                            <pre
+                              style={{
+                                margin: 0,
+                                fontFamily: 'Menlo, Consolas, monospace',
+                                fontSize: '0.78rem',
+                                whiteSpace: 'pre-wrap',
+                                overflowX: 'auto'
+                              }}
+                            >
+                              {rev.referenceSolution}
+                            </pre>
+                          ) : (
+                            <div style={{ whiteSpace: 'pre-wrap' }}>{rev.referenceSolution}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="inline-action-row no-print" style={{ gap: '10px' }}>
             <button
               type="button"
               className="btn-primary"
@@ -2013,7 +2168,10 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                 setMeetSummary(null);
               }}
             >
-              🔄 Почати новий міт
+              🔄 Почати нову співбесіду
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => window.print()}>
+              🖨️ Друк / Зберегти PDF
             </button>
             <button type="button" className="btn-secondary" onClick={() => navigate('/roadmap')}>
               ✈️ Відкрити Roadmap
