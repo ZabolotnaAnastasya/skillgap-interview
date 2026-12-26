@@ -42,14 +42,32 @@ export default function VacanciesParserPage({
   const [parseError, setParseError] = useState(null);
   const [isGeneratingForId, setIsGeneratingForId] = useState(null);
   const [generateError, setGenerateError] = useState(null);
+  const [deletingVacancyId, setDeletingVacancyId] = useState(null);
+
+  const privateVacancies = vacancies.filter((v) => v.isCustom);
+  const publicBaseVacancies = vacancies.filter((v) => !v.isCustom);
 
   const filteredVacancies =
     selectedTrack === 'ALL'
-      ? vacancies
-      : vacancies.filter((v) => v.track === selectedTrack);
+      ? publicBaseVacancies
+      : publicBaseVacancies.filter((v) => v.track === selectedTrack);
 
   const currentVacancy =
     vacancies.find((v) => v.id === activeVacancyId) || vacancies[0];
+
+  const handleDeletePrivateVacancy = async (vacId) => {
+    setDeletingVacancyId(vacId);
+    try {
+      const data = await apiFetch(`/api/vacancies/${encodeURIComponent(vacId)}`, {
+        method: 'DELETE'
+      });
+      onRefresh(data);
+    } catch (err) {
+      setParseError(err.message || 'Не вдалося видалити вакансію.');
+    } finally {
+      setDeletingVacancyId(null);
+    }
+  };
 
   const handleParseVacancy = async (e) => {
     e.preventDefault();
@@ -176,30 +194,41 @@ export default function VacanciesParserPage({
             <div style={{ marginTop: '18px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
                 <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--sky-800)' }}>
-                  ✅ Згенерований JSON вакансії ({parsedJsonResult.matchedQuestionIds?.length || 0} питань підтягнуто з БД):
+                  🔒 Збережено у «Мої приватні вакансії» ({parsedJsonResult.matchedQuestionIds?.length || 0} питань підтягнуто з БД):
                 </span>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-primary"
-                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    style={{ padding: '6px 11px', fontSize: '0.78rem' }}
                     disabled={Boolean(isGeneratingForId)}
                     onClick={() => handleGenerateVacancyTests(parsedJsonResult.id)}
                   >
                     {isGeneratingForId === parsedJsonResult.id
-                      ? '⏳ Генеруємо тести...'
-                      : '✨ Згенерувати унікальні тести (AI)'}
+                      ? '⏳ Генеруємо...'
+                      : '✨ Згенерувати тести (AI)'}
                   </button>
                   <button
                     type="button"
                     className="btn-secondary"
-                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    style={{ padding: '6px 11px', fontSize: '0.78rem' }}
                     onClick={() => {
-                      onStartVacancyInterview(parsedJsonResult.id);
-                      navigate('/interview');
+                      onSelectVacancy(parsedJsonResult.id);
+                      navigate('/meet');
                     }}
                   >
-                    🎯 Тренуватись під цю вакансію
+                    🎥 Співбесіда
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '6px 11px', fontSize: '0.78rem' }}
+                    onClick={() => {
+                      onSelectVacancy(parsedJsonResult.id);
+                      navigate('/cv-builder');
+                    }}
+                  >
+                    📄 CV під неї
                   </button>
                 </div>
               </div>
@@ -259,7 +288,7 @@ export default function VacanciesParserPage({
               {currentVacancy.description}
             </p>
 
-            <div style={{ display: 'flex', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn-primary"
@@ -268,7 +297,17 @@ export default function VacanciesParserPage({
                   navigate('/interview');
                 }}
               >
-                🎯 Почати співбесіду по цій вакансії
+                📝 Тести
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  onSelectVacancy(currentVacancy.id);
+                  navigate('/meet');
+                }}
+              >
+                🎥 Співбесіда
               </button>
               <button
                 type="button"
@@ -277,15 +316,25 @@ export default function VacanciesParserPage({
                 onClick={() => handleGenerateVacancyTests(currentVacancy.id)}
               >
                 {isGeneratingForId === currentVacancy.id
-                  ? '⏳ Генеруємо нові тести...'
-                  : '✨ Згенерувати унікальні тести (AI)'}
+                  ? '⏳ Генеруємо...'
+                  : '✨ Нові тести (AI)'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  onSelectVacancy(currentVacancy.id);
+                  navigate('/cv-builder');
+                }}
+              >
+                📄 CV під вакансію
               </button>
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={() => navigate('/roadmap')}
               >
-                🗺️ Відкрити Roadmap
+                ✈️ Roadmap
               </button>
             </div>
 
@@ -333,7 +382,128 @@ export default function VacanciesParserPage({
         )}
       </div>
 
-      {/* Нижній блок: Каталог усіх вакансій за 4 напрямками */}
+      {/* Блок приватних збережених вакансій користувача (тільки для цього акаунта!) */}
+      <div className="glass-card" style={{ marginBottom: '22px' }}>
+        <div className="page-header-row" style={{ marginBottom: '12px' }}>
+          <div>
+            <h3 style={{ margin: '0 0 3px', color: 'var(--heading-color)' }}>
+              🔒 Мої приватні вакансії ({privateVacancies.length})
+            </h3>
+            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--slate-500)' }}>
+              Збережені лише у вашому акаунті (інші користувачі їх не бачать). Парсите вакансію 1 раз — і проходите під неї Тести, Співбесіду, Roadmap та адаптуєте CV!
+            </p>
+          </div>
+        </div>
+
+        {privateVacancies.length === 0 ? (
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '12px',
+              background: 'var(--surface-subtle)',
+              border: '1px dashed var(--sky-300)',
+              fontSize: '0.84rem',
+              color: 'var(--slate-700)'
+            }}
+          >
+            Ви ще не додали жодної власної вакансії. Вставте текст вакансії у форму парсера вище — вона збережеться тут приватно.
+          </div>
+        ) : (
+          <div className="grid-2">
+            {privateVacancies.map((vac) => {
+              const isSelected = vac.id === currentVacancy?.id;
+              return (
+                <div
+                  key={vac.id}
+                  className="skill-flag-card"
+                  style={{
+                    border: isSelected ? '2px solid var(--sky-600)' : '1px solid var(--sky-300)',
+                    background: isSelected ? 'var(--sky-50)' : 'var(--bg-card)'
+                  }}
+                >
+                  <div className="page-header-row" style={{ alignItems: 'flex-start', gap: '8px' }}>
+                    <div>
+                      <span className="skill-category-tag">
+                        🔒 Приватна • {vac.track} • {vac.seniority}
+                      </span>
+                      <h4 style={{ margin: '4px 0', fontSize: '1.02rem', color: 'var(--heading-color)' }}>
+                        {vac.title}
+                      </h4>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
+                        {vac.company} • English: {vac.englishLevel}
+                      </div>
+                    </div>
+                    <span className="status-pill verified" style={{ fontSize: '0.8rem' }}>
+                      Match: {vac.matchScore}%
+                    </span>
+                  </div>
+
+                  <p style={{ margin: '4px 0', fontSize: '0.82rem', color: 'var(--slate-700)' }}>
+                    {String(vac.description || '').slice(0, 170)}
+                    {String(vac.description || '').length > 170 ? '…' : ''}
+                  </p>
+
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        onStartVacancyInterview(vac.id);
+                        navigate('/interview');
+                      }}
+                    >
+                      📝 Тести
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        onSelectVacancy(vac.id);
+                        navigate('/meet');
+                      }}
+                    >
+                      🎥 Співбесіда
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-amber"
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        onSelectVacancy(vac.id);
+                        navigate('/cv-builder');
+                      }}
+                    >
+                      📄 CV під неї
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                      onClick={() => onSelectVacancy(vac.id)}
+                    >
+                      {isSelected ? '✓ Активна' : 'Аналізувати'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '5px 9px', fontSize: '0.74rem', color: 'var(--rose-600)' }}
+                      disabled={deletingVacancyId === vac.id}
+                      onClick={() => handleDeletePrivateVacancy(vac.id)}
+                      title="Видалити цю приватну вакансію"
+                    >
+                      {deletingVacancyId === vac.id ? '⏳' : '🗑️'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Нижній блок: Каталог базових шаблонів вакансій за 4 напрямками */}
       <div className="glass-card">
         <div
           style={{
@@ -345,8 +515,8 @@ export default function VacanciesParserPage({
             gap: '10px'
           }}
         >
-          <h3 style={{ margin: 0, color: 'var(--sky-900)' }}>
-            💼 База вакансій для тренування ({filteredVacancies.length})
+          <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
+            🌐 Базові шаблони напрямків ({filteredVacancies.length})
           </h3>
 
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>

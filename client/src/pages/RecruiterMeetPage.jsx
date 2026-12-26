@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import SkillSelectorChips from '../components/SkillSelectorChips.jsx';
+import VacancySelect from '../components/VacancySelect.jsx';
 import RecruiterAvatar from '../components/RecruiterAvatar.jsx';
 import { apiFetch } from '../services/api.js';
 
@@ -43,7 +44,7 @@ function formatTimer(totalSec) {
   return `${mins}:${secs}`;
 }
 
-export default function RecruiterMeetPage({ appData, onRefresh }) {
+export default function RecruiterMeetPage({ appData, onSelectVacancy, onRefresh }) {
   const navigate = useNavigate();
   const {
     user,
@@ -57,6 +58,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [selectedVacancyId, setSelectedVacancyId] = useState(
     activeVacancyId || vacancies[0]?.id || ''
   );
+
+  // Синхронізуємо активну вакансію при переході з інших вкладок (Вакансії / Тренування / CV)
+  useEffect(() => {
+    if (activeVacancyId && activeVacancyId !== selectedVacancyId) {
+      setSelectedVacancyId(activeVacancyId);
+    }
+  }, [activeVacancyId]);
   const [language, setLanguage] = useState('uk'); // 'uk' | 'en'
   const [meetState, setMeetState] = useState(null);
   const [meetSummary, setMeetSummary] = useState(null);
@@ -1185,17 +1193,14 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
           {!isCallActive && (
             <div className="inline-action-row" style={{ gap: '10px' }}>
-              <select
-                className="select-field select-responsive"
+              <VacancySelect
+                vacancies={vacancies}
                 value={selectedVacancyId}
-                onChange={(e) => setSelectedVacancyId(e.target.value)}
-              >
-                {vacancies.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    [{v.track}] {v.title}
-                  </option>
-                ))}
-              </select>
+                onChange={(vacId) => {
+                  setSelectedVacancyId(vacId);
+                  if (onSelectVacancy) onSelectVacancy(vacId);
+                }}
+              />
 
               <div className="inline-action-row" style={{ gap: '6px' }}>
                 <button
