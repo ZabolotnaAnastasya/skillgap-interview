@@ -365,4 +365,54 @@ console.log(
   `✅ Тест 16 пройдено: Адаптація CV врахувала дописані факти вакансії (${tailoredWithFacts.selectedHardSkills.join(', ')})`
 );
 
+// Тест 17: Реальний Ctrl+A копіпаст вакансії з DOU (шум опитування + компанія NDA Recruitment + Financial analyst + футер зі схожими вакансіями)
+const rawDouPaste = `76%
+Зарплатне опитування DOU10 571 із 14 000 анкетЗаповнити анкету
+×
+ Форум Стрічка Зарплати Робота Календар Спільноти 
+пошук
+Вакансії Перша робота Тренди Компанії Рейтинг Топ-50 Відгуки Додати компанію
+
+NDA Recruitment Всі вакансії компанії
+No Doubts Ahead is a next-generation recruiting agency that combines technological efficiency with fast, precise talent delivery.
+Всі вакансії / Analyst / Київ
+17 грудня 2026 deftech бронювання
+Financial analyst
+Київ
+Шукаємо фахівця з бюджетування та фінансової аналітики.
+Розробка, автоматизація та супровід фінансових дашбордів і звітів у Power BI, Excel або інших BI-системах.
+Навички проведення факторного аналізу фінансових відхилень.
+Знання управлінського обліку та принципів формування собівартості.
+Відгукнутися на вакансію Правила відгуків
+Гарячі Analyst вакансії
+Senior BI Engineer with Fabric experience в Intellias, віддалено
+Схожі вакансії
+Business Analyst Senior в Uklon, Київ, віддалено
+авто
+світла
+темна
+Українська  English
+© 2005—2026 DOU.ua`;
+
+const parsedDou = await parseVacancyWithLLM(rawDouPaste, SEED_SKILLS, SEED_QUESTIONS);
+assert.equal(parsedDou.title, 'Financial analyst', 'Парсер має вирізати шум DOU і знайти точний title');
+assert.equal(parsedDou.company, 'NDA Recruitment', 'Парсер має витягнути реальну назву компанії NDA Recruitment');
+assert.notEqual(parsedDou.seniority, 'Senior', 'Парсер НЕ має чіпляти Senior зі «Схожих вакансій» у футері');
+assert.equal(parsedDou.englishLevel, 'Не вказано', 'Парсер НЕ має чіпляти English із перемикача мов DOU');
+assert.ok(
+  parsedDou.requiredSkills.some((s) => /power\s*bi/i.test(s.name)),
+  'Парсер має витягнути новий скіл Power BI, якого немає в 13 базових'
+);
+assert.ok(
+  parsedDou.requiredSkills.some((s) => /excel/i.test(s.name)),
+  'Парсер має витягнути новий скіл Excel'
+);
+assert.ok(
+  parsedDou.interviewDossier?.companyProfile?.companyOverview?.includes('No Doubts Ahead'),
+  'Парсер має одразу підтягнути опис компанії з тексту в companyOverview'
+);
+console.log(
+  `✅ Тест 17 пройдено: Реальний DOU Ctrl+A розпарсено чисто (Title="${parsedDou.title}", Company="${parsedDou.company}", NewSkills=${parsedDou.requiredSkills.map((s) => s.name).join(', ')})`
+);
+
 console.log('🎉 Усі тести системи успішно пройдено!');
