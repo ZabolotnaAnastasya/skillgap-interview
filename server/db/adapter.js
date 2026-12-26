@@ -136,11 +136,14 @@ function toDbVacancy(v) {
     parser_engine: v.parserEngine || 'seed',
     required_skills: v.requiredSkills || [],
     matched_question_ids: v.matchedQuestionIds || [],
+    interview_dossier: v.interviewDossier || {},
     created_at: v.createdAt || new Date().toISOString()
   };
 }
 
 function fromDbVacancy(row) {
+  const dossierObj =
+    row.interview_dossier && typeof row.interview_dossier === 'object' ? row.interview_dossier : null;
   return {
     id: row.id,
     userId: row.user_id || null,
@@ -154,6 +157,8 @@ function fromDbVacancy(row) {
     parserEngine: row.parser_engine || 'seed',
     requiredSkills: Array.isArray(row.required_skills) ? row.required_skills : [],
     matchedQuestionIds: Array.isArray(row.matched_question_ids) ? row.matched_question_ids : [],
+    interviewDossier: dossierObj && Object.keys(dossierObj).length > 0 ? dossierObj : null,
+    userNotes: dossierObj?.userNotes || '',
     createdAt: row.created_at
   };
 }
@@ -417,11 +422,19 @@ export async function initDatabase() {
 
       const allSessions = (sessionsRes.data || []).map(fromDbSession);
       const cvSnapshotsByUser = new Map();
+      const vacDossiersById = new Map();
       const regularSessions = [];
 
       for (const sess of allSessions) {
         if (sess.mode === 'cv_profile_snapshot' && Array.isArray(sess.results) && sess.results[0]) {
           cvSnapshotsByUser.set(sess.userId, sess.results[0]);
+        } else if (
+          sess.mode === 'vacancy_dossier_snapshot' &&
+          sess.vacancyId &&
+          Array.isArray(sess.results) &&
+          sess.results[0]
+        ) {
+          vacDossiersById.set(sess.vacancyId, sess.results[0]);
         } else {
           regularSessions.push(sess);
         }
@@ -436,11 +449,21 @@ export async function initDatabase() {
         return u;
       });
 
+      const loadedVacancies = (vacanciesRes.data || []).map((row) => {
+        const v = fromDbVacancy(row);
+        const snap = vacDossiersById.get(v.id);
+        if ((!v.interviewDossier || Object.keys(v.interviewDossier).length === 0) && snap) {
+          v.interviewDossier = snap;
+          v.userNotes = snap.userNotes || v.userNotes || '';
+        }
+        return v;
+      });
+
       const loaded = {
         users: loadedUsers,
         skills: (skillsRes.data || []).map(fromDbSkill),
         userSkills: (userSkillsRes.data || []).map(fromDbUserSkill),
-        vacancies: (vacanciesRes.data || []).map(fromDbVacancy),
+        vacancies: loadedVacancies,
         questions: (questionsRes.data || []).map(fromDbQuestion),
         weeklyHistory: (weeklyRes.data || []).map(fromDbWeeklyRow),
         interviewSessions: regularSessions
@@ -532,12 +555,43 @@ export async function syncUserSkillToSupabase(userSkill) {
 
 export async function syncVacancyToSupabase(vacancy) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
-  const { error } = await supabaseClient.from('vacancies').upsert(toDbVacancy(vacancy));
-  if (error) console.warn('Supabase vacancy sync warning:', error.message);
+  const fullPayload = toDbVacancy(vacancy);
+  const { error } = await supabaseClient.from('vacancies').upsert(fullPayload);
+  if (error) {
+    if (String(error.message || '').includes('interview_dossier')) {
+      const { interview_dossier: _ignored, ...legacyPayload } = fullPayload;
+      const { error: retryErr } = await supabaseClient.from('vacancies').upsert(legacyPayload);
+      if (retryErr) console.warn('Supabase vacancy sync warning:', retryErr.message);
+    } else {
+      console.warn('Supabase vacancy sync warning:', error.message);
+    }
+  }
+
+  // Надійно зберігаємо досьє та нотатки вакансії також у JSONB-снепшоті (працює навіть без ALTER TABLE)
+  if (vacancy.userId && (vacancy.interviewDossier || vacancy.userNotes)) {
+    const dossierSnap = {
+      ...(vacancy.interviewDossier || {}),
+      userNotes: vacancy.userNotes ?? vacancy.interviewDossier?.userNotes ?? ''
+    };
+    const snapRow = {
+      id: `vac_dossier_${vacancy.id}`,
+      user_id: vacancy.userId,
+      vacancy_id: vacancy.id,
+      skill_id: null,
+      question_id: null,
+      mode: 'vacancy_dossier_snapshot',
+      score: 100,
+      results: [dossierSnap],
+      created_at: new Date().toISOString()
+    };
+    const { error: snapErr } = await supabaseClient.from('interview_sessions').upsert(snapRow);
+    if (snapErr) console.warn('Supabase vacancy dossier snapshot warning:', snapErr.message);
+  }
 }
 
 export async function deleteVacancyFromSupabase(vacancyId) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
+  await supabaseClient.from('interview_sessions').delete().eq('id', `vac_dossier_${vacancyId}`);
   const { error } = await supabaseClient.from('vacancies').delete().eq('id', vacancyId);
   if (error) console.warn('Supabase vacancy delete warning:', error.message);
 }

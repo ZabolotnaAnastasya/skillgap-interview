@@ -121,9 +121,34 @@ const SEMANTIC_SKILL_RULES = [
 ];
 
 /**
- * 1. Парсинг вакансії у строгий JSON (Gemini API + семантичне розпізнавання непрямих вимог)
+ * Хелпер збирання всіх накопичених фактів вакансії (профіль компанії, проєкти, нотатки рекрутера / Read AI)
  */
-export async function parseVacancyWithLLM(rawText, availableSkills, availableQuestions) {
+export function buildVacancyFactsText(vacancy, extraNotes = '') {
+  if (!vacancy && !extraNotes) return '';
+  const dossier = vacancy?.interviewDossier || {};
+  const cp = dossier.companyProfile || {};
+  const notes = String(extraNotes || vacancy?.userNotes || dossier.userNotes || '').trim();
+  const projects = Array.isArray(dossier.possibleProjects) ? dossier.possibleProjects : [];
+
+  return [
+    cp.companyOverview ? `Про компанію: ${cp.companyOverview}` : '',
+    cp.typicalInterviewFormat ? `Формат співбесід: ${cp.typicalInterviewFormat}` : '',
+    cp.interviewerSpecialization ? `Спеціалізація інтерв'юера: ${cp.interviewerSpecialization}` : '',
+    cp.openSourceInsights ? `Інсайти з відкритих джерел: ${cp.openSourceInsights}` : '',
+    projects.length > 0
+      ? `Можливі проєкти команди: ${projects.map((p) => `${p.title} (${p.businessGoal})`).join('; ')}`
+      : '',
+    notes ? `Факти та нотатки від кандидата / рекрутера / Read AI: ${notes}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * 1. Парсинг вакансії у строгий JSON (Gemini API + семантичне розпізнавання непрямих вимог)
+ * Одразу формує також досьє компанії (з чесним null/N/A, якщо невідомо) та можливі проєкти команди!
+ */
+export async function parseVacancyWithLLM(rawText, availableSkills, availableQuestions, userContext = null) {
   const model = getGeminiModel();
 
   if (model) {
@@ -163,7 +188,22 @@ ${rawText}
       const result = await model.generateContent(prompt);
       const parsed = JSON.parse(result.response.text());
       if (parsed && Array.isArray(parsed.requiredSkills) && parsed.requiredSkills.length > 0) {
-        return enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestions, 'gemini-llm');
+        const enriched = enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestions, 'gemini-llm');
+        const dossierOut = await generateInterviewDossierWithLLM({
+          vacancy: enriched,
+          user: userContext?.user || { targetRole: enriched.track, seniority: enriched.seniority },
+          userSkills: userContext?.userSkills || [],
+          skillsCatalog: availableSkills,
+          companyName: enriched.company,
+          previousInterviewNotes: ''
+        });
+        enriched.interviewDossier = {
+          ...dossierOut.dossier,
+          engine: dossierOut.engine,
+          userNotes: ''
+        };
+        enriched.userNotes = '';
+        return enriched;
       }
     } catch (err) {
       console.warn('Gemini vacancy parse fallback triggered:', err.message);
@@ -273,7 +313,28 @@ ${rawText}
     requiredSkills: detectedSkills
   };
 
-  return enrichParsedVacancy(fallbackParsed, rawText, availableSkills, availableQuestions, 'hybrid-semantic-llm');
+  const fallbackVacancy = enrichParsedVacancy(
+    fallbackParsed,
+    rawText,
+    availableSkills,
+    availableQuestions,
+    'hybrid-semantic-llm'
+  );
+  const fallbackDossierOut = await generateInterviewDossierWithLLM({
+    vacancy: fallbackVacancy,
+    user: userContext?.user || { targetRole: fallbackVacancy.track, seniority: fallbackVacancy.seniority },
+    userSkills: userContext?.userSkills || [],
+    skillsCatalog: availableSkills,
+    companyName: fallbackVacancy.company,
+    previousInterviewNotes: ''
+  });
+  fallbackVacancy.interviewDossier = {
+    ...fallbackDossierOut.dossier,
+    engine: fallbackDossierOut.engine,
+    userNotes: ''
+  };
+  fallbackVacancy.userNotes = '';
+  return fallbackVacancy;
 }
 
 function enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestions, parserEngine) {
@@ -648,17 +709,20 @@ export async function generateCvSummaryWithLLM({
   const enabledPubs = (cvDraft.publications || []).filter((p) => p.enabled !== false && p.title);
   const enabledAch = (cvDraft.achievements || []).filter((a) => a.enabled !== false && a.text);
 
+  const vacancyFacts = buildVacancyFactsText(targetVacancy);
+
   const model = getGeminiModel();
   if (model) {
     try {
       const prompt = `Ти — Senior Tech Recruiter (як у TechMagic / продуктових ІТ-компаніях).
-Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію.
+Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію і всі зібрані факти про компанію/рекрутера.
 
 ЗАПОВНЕНІ ПОЛЯ КАНДИДАТА:
 - Тайтл: "${headline}"
 - Локація / формат: "${cvDraft.location || 'Не вказано'}"
 - Цільова вакансія: "${targetVacancy?.title || user?.targetRole || ''}" (${targetVacancy?.track || ''}, ${targetVacancy?.seniority || ''})
 - Опис вакансії: "${targetVacancy?.description || ''}"
+${vacancyFacts ? `- Додаткові факти про компанію, проєкти та нотатки рекрутера (ОБОВ'ЯЗКОВО врахуй акценти!):\n${vacancyFacts}\n` : ''}
 - Обрані Hard Skills: ${hardSkills.join(', ') || 'не вказано'}
 - Верифіковані скіли на SkyPrep: ${verifiedSkills.map((s) => `${s.skillName} (${s.effectiveMasteryScore}%)`).join(', ') || 'немає'}
 - Досвід: ${enabledExp.map((e) => `${e.roleTitle} (${e.period}) — ${e.techStack}; ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
@@ -745,6 +809,7 @@ export async function tailorCvForVacancyWithLLM({
   ])].filter(Boolean);
 
   const allPetProjects = Array.isArray(cvDraft.petProjects) ? cvDraft.petProjects : [];
+  const vacancyFacts = buildVacancyFactsText(targetVacancy);
   const baseKeywords = [
     ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name),
     ...(targetVacancy?.requiredSkills || [])
@@ -756,13 +821,14 @@ export async function tailorCvForVacancyWithLLM({
   const model = getGeminiModel();
   if (model && targetVacancy) {
     try {
-      const prompt = `Ти — Senior Tech Recruiter та ATS-експерт. Адаптуй резюме кандидата СТРОГО під конкретну вакансію, використовуючи реальні дані кандидата (нічого не вигадуй!).
+      const prompt = `Ти — Senior Tech Recruiter та ATS-експерт. Адаптуй резюме кандидата СТРОГО під конкретну вакансію, використовуючи реальні дані кандидата та ВСІ зібрані факти про компанію, можливі проєкти й нотатки з попередніх співбесід (нічого не вигадуй про досвід кандидата!).
 
 ЦІЛЬОВА ВАКАНСІЯ:
 - Назва: "${targetVacancy.title}" (${targetVacancy.seniority || ''}, ${targetVacancy.track || ''})
 - Компанія: "${targetVacancy.company || ''}"
 - Опис вакансії: "${String(targetVacancy.description || '').slice(0, 1800)}"
 - Вимоги вакансії: ${(targetVacancy.requiredSkills || []).map((rs) => `${rs.name} (${rs.implicitReason || ''})`).join('; ')}
+${vacancyFacts ? `\nНАКОПИЧЕНІ ФАКТИ ПРО КОМПАНІЮ, ПРОЄКТИ ТА НОТАТКИ РЕКРУТЕРА (ОБОВ'ЯЗКОВО врахуй при підборі акцентів і ключових слів!):\n${vacancyFacts}\n` : ''}
 
 ПРОФІЛЬ І ПОЛЯ КАНДИДАТА:
 - Поточний тайтл: "${cvDraft.headline || user?.targetRole || ''}"
@@ -812,8 +878,8 @@ export async function tailorCvForVacancyWithLLM({
     }
   }
 
-  // Детермінований фолбек адаптації під конкретну вакансію
-  const vacTextLower = `${targetVacancy?.title || ''} ${targetVacancy?.description || ''} ${baseKeywords.join(' ')}`.toLowerCase();
+  // Детермінований фолбек адаптації під конкретну вакансію (враховує і факти компанії + нотатки рекрутера!)
+  const vacTextLower = `${targetVacancy?.title || ''} ${targetVacancy?.description || ''} ${vacancyFacts} ${baseKeywords.join(' ')}`.toLowerCase();
   const matchedSkills = allHardSkills.filter((sk) => {
     const token = sk.split(/[&,(]/)[0].trim().toLowerCase();
     return token.length >= 2 && vacTextLower.includes(token);
@@ -823,10 +889,16 @@ export async function tailorCvForVacancyWithLLM({
   const matchedPets = allPetProjects
     .filter((p) => {
       const stackText = `${p.techStack || ''} ${p.title || ''} ${p.description || ''}`.toLowerCase();
-      return baseKeywords.some((kw) => kw.length >= 2 && stackText.includes(kw.toLowerCase()));
+      return (
+        baseKeywords.some((kw) => kw.length >= 2 && stackText.includes(kw.toLowerCase())) ||
+        matchedSkills.some((sk) => stackText.includes(sk.split(/[&,(]/)[0].trim().toLowerCase()))
+      );
     })
     .map((p) => p.id);
   const finalPetIds = matchedPets.length > 0 ? matchedPets : allPetProjects.slice(0, 2).map((p) => p.id);
+
+  // Витягуємо додаткові ключові слова з нотаток рекрутера / фактів компанії, якщо вони є у скілах кандидата
+  const extraMatchedKeywords = matchedSkills.filter((s) => !baseKeywords.includes(s));
 
   const summaryOut = await generateCvSummaryWithLLM({
     user,
@@ -847,7 +919,7 @@ export async function tailorCvForVacancyWithLLM({
     summary: summaryOut.summary,
     selectedHardSkills: finalSkills,
     selectedPetProjectIds: finalPetIds,
-    vacancyKeywords: [...new Set(baseKeywords)],
+    vacancyKeywords: [...new Set([...baseKeywords, ...extraMatchedKeywords])],
     engine: 'adaptive-vacancy-matcher'
   };
 }

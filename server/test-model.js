@@ -111,8 +111,12 @@ assert.ok(
   parsedVac.requiredSkills.some((s) => s.skillId === 'sql_postgres'),
   'Парсер має розпізнати непряму вимогу до SQL оптимізації'
 );
+assert.ok(
+  parsedVac.interviewDossier && Array.isArray(parsedVac.interviewDossier.possibleProjects) && parsedVac.interviewDossier.possibleProjects.length >= 3,
+  'Парсер вакансії має одразу формувати досьє компанії та можливі проєкти команди'
+);
 console.log(
-  `✅ Тест 5 пройдено: Парсер виділив ${parsedVac.requiredSkills.length} скілів та підібрав ${parsedVac.matchedQuestionIds.length} питань з БД`
+  `✅ Тест 5 пройдено: Парсер виділив ${parsedVac.requiredSkills.length} скілів, ${parsedVac.matchedQuestionIds.length} питань та ${parsedVac.interviewDossier.possibleProjects.length} можливі проєкти`
 );
 
 // Тест 6: Перевірка відкритої відповіді за ключовими концептами
@@ -329,6 +333,36 @@ assert.ok(tailoredCv.selectedPetProjectIds.includes('pet_ml'), 'Адаптаці
 assert.ok(tailoredCv.summary.length > 30, 'Має бути згенероване Summary під конкретну вакансію');
 console.log(
   `✅ Тест 15 пройдено: Адаптація CV під приватну вакансію обрала ${tailoredCv.selectedPetProjectIds.length} релевантний проєкт (${tailoredCv.engine})`
+);
+
+// Тест 16: Накопичені факти вакансії (companyProfile + userNotes) автоматично враховуються при генерації CV
+const vacWithFacts = {
+  ...privateVacancy,
+  userNotes: 'Рекрутер наголосив що команді критично важливий досвід із dbt та Snowflake.',
+  interviewDossier: {
+    companyProfile: {
+      companyOverview: 'Product analytics platform for e-commerce'
+    }
+  }
+};
+const tailoredWithFacts = await tailorCvForVacancyWithLLM({
+  user: SEED_USERS[0],
+  targetVacancy: vacWithFacts,
+  cvDraft: {
+    headline: 'Data Student',
+    includedHardSkills: ['Python', 'SQL', 'dbt', 'Snowflake', 'CSS'],
+    petProjects: [
+      { id: 'pet_dbt', title: 'E-commerce dbt Warehouse', techStack: 'dbt, Snowflake, SQL', description: 'Data modeling' }
+    ]
+  },
+  verifiedSkills: []
+});
+assert.ok(
+  tailoredWithFacts.selectedHardSkills.includes('dbt') && tailoredWithFacts.selectedHardSkills.includes('Snowflake'),
+  'Адаптація CV має враховувати дописані користувачем факти вакансії (dbt, Snowflake)'
+);
+console.log(
+  `✅ Тест 16 пройдено: Адаптація CV врахувала дописані факти вакансії (${tailoredWithFacts.selectedHardSkills.join(', ')})`
 );
 
 console.log('🎉 Усі тести системи успішно пройдено!');

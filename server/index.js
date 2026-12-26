@@ -27,6 +27,7 @@ import {
 } from './services/mathModel.js';
 import {
   parseVacancyWithLLM,
+  buildVacancyFactsText,
   evaluateCandidateAnswer,
   extractSkillsFromBio,
   generateCandidateCV,
@@ -256,7 +257,12 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
     questions: db.questions,
     cvData,
     interviewHistory: db.interviewSessions
-      .filter((s) => s.userId === user.id && s.mode !== 'cv_profile_snapshot')
+      .filter(
+        (s) =>
+          s.userId === user.id &&
+          s.mode !== 'cv_profile_snapshot' &&
+          s.mode !== 'vacancy_dossier_snapshot'
+      )
       .slice(-10)
       .reverse()
   };
@@ -688,7 +694,13 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Вставте текст вакансії (щонайменше кілька речень).' });
   }
 
-  const parsedVacancy = await parseVacancyWithLLM(rawText, db.skills, db.questions);
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  const evaluatedSkills = user ? getEvaluatedUserSkills(user.id) : [];
+
+  const parsedVacancy = await parseVacancyWithLLM(rawText, db.skills, db.questions, {
+    user,
+    userSkills: evaluatedSkills
+  });
   parsedVacancy.userId = req.authUser.userId;
   parsedVacancy.createdAt = new Date().toISOString();
 
@@ -700,6 +712,69 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
   res.json({
     ...payload,
     parsedVacancyJson: parsedVacancy
+  });
+});
+
+// Редагування власної приватної вакансії: текст, компанія, факти, досьє компанії (N/A -> реальні факти) та нотатки Read AI
+app.patch('/api/vacancies/:id', requireAuth, async (req, res) => {
+  const vacId = String(req.params.id || '');
+  const vac = db.vacancies.find((v) => v.id === vacId);
+  if (!vac) {
+    return res.status(404).json({ error: 'Вакансію не знайдено.' });
+  }
+  if (!vac.isCustom || vac.userId !== req.authUser.userId) {
+    return res.status(403).json({ error: 'Редагувати можна лише власні приватні вакансії.' });
+  }
+
+  const {
+    title,
+    company,
+    track,
+    seniority,
+    englishLevel,
+    description,
+    userNotes,
+    companyProfile,
+    interviewDossier,
+    selectedProjectId
+  } = req.body || {};
+
+  if (title !== undefined && String(title).trim()) vac.title = String(title).trim();
+  if (company !== undefined) vac.company = String(company).trim();
+  if (track !== undefined && String(track).trim()) vac.track = String(track).trim();
+  if (seniority !== undefined && String(seniority).trim()) vac.seniority = String(seniority).trim();
+  if (englishLevel !== undefined && String(englishLevel).trim()) {
+    vac.englishLevel = String(englishLevel).trim();
+  }
+  if (description !== undefined) vac.description = String(description).trim();
+
+  const existingDossier = vac.interviewDossier || {};
+  const mergedDossier = {
+    ...existingDossier,
+    ...(interviewDossier && typeof interviewDossier === 'object' ? interviewDossier : {}),
+    companyProfile: {
+      ...(existingDossier.companyProfile || {}),
+      ...(interviewDossier?.companyProfile || {}),
+      ...(companyProfile && typeof companyProfile === 'object' ? companyProfile : {})
+    },
+    ...(selectedProjectId !== undefined ? { selectedProjectId } : {}),
+    userNotes:
+      userNotes !== undefined
+        ? String(userNotes)
+        : interviewDossier?.userNotes !== undefined
+        ? String(interviewDossier.userNotes)
+        : existingDossier.userNotes || vac.userNotes || ''
+  };
+
+  vac.interviewDossier = mergedDossier;
+  vac.userNotes = mergedDossier.userNotes;
+
+  await syncVacancyToSupabase(vac);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json({
+    ...buildBootstrapPayload(req.authUser.userId, vac.id),
+    updatedVacancy: vac
   });
 });
 
@@ -743,6 +818,7 @@ app.post('/api/questions/generate', requireAuth, async (req, res) => {
     skillId && skillId !== 'ALL' ? db.skills.find((s) => s.id === skillId) || null : null;
 
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
+  const combinedContext = buildVacancyFactsText(vacancy, interviewContext);
   const { questions: generatedQuestions, engine } = await generateVacancyQuestionsWithLLM({
     vacancy,
     targetSkill,
@@ -750,7 +826,7 @@ app.post('/api/questions/generate', requireAuth, async (req, res) => {
     userSkills: evaluatedSkills,
     skillsCatalog: db.skills,
     existingQuestions: db.questions,
-    interviewContext,
+    interviewContext: combinedContext,
     count
   });
 
@@ -787,12 +863,13 @@ app.post('/api/training/case-study/generate', requireAuth, async (req, res) => {
   const vacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
 
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
+  const combinedContext = buildVacancyFactsText(vacancy, interviewContext);
   const result = await generateCaseStudyWithLLM({
     vacancy,
     selectedSkillIds,
     userSkills: evaluatedSkills,
     skillsCatalog: db.skills,
-    interviewContext
+    interviewContext: combinedContext
   });
 
   res.json(result);
@@ -1104,6 +1181,19 @@ app.post('/api/meet/dossier', requireAuth, async (req, res) => {
     interviewerInfo,
     previousInterviewNotes
   });
+
+  // Якщо це приватна вакансія користувача — одразу оновлюємо збережене досьє та нотатки в БД!
+  if (vacancy && vacancy.isCustom && vacancy.userId === user.id) {
+    vacancy.interviewDossier = {
+      ...result.dossier,
+      engine: result.engine,
+      userNotes: previousInterviewNotes || vacancy.userNotes || ''
+    };
+    if (companyName && companyName.trim()) vacancy.company = companyName.trim();
+    vacancy.userNotes = vacancy.interviewDossier.userNotes;
+    await syncVacancyToSupabase(vacancy);
+    if (!dbStatus.supabaseConnected) saveLocalDb(db);
+  }
 
   res.json(result);
 });
