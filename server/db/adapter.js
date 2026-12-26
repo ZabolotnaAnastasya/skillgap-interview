@@ -553,6 +553,16 @@ export async function syncUserSkillToSupabase(userSkill) {
   if (error) console.warn('Supabase user_skill sync warning:', error.message);
 }
 
+export async function deleteUserSkillFromSupabase(userId, skillId) {
+  if (!supabaseClient || !dbStatus.supabaseConnected) return;
+  const { error } = await supabaseClient
+    .from('user_skills')
+    .delete()
+    .eq('user_id', userId)
+    .eq('skill_id', skillId);
+  if (error) console.warn('Supabase user_skill delete warning:', error.message);
+}
+
 export async function syncVacancyToSupabase(vacancy) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
   const fullPayload = toDbVacancy(vacancy);
