@@ -40,6 +40,8 @@ export default function VacanciesParserPage({
   const [isParsing, setIsParsing] = useState(false);
   const [parsedJsonResult, setParsedJsonResult] = useState(null);
   const [parseError, setParseError] = useState(null);
+  const [isGeneratingForId, setIsGeneratingForId] = useState(null);
+  const [generateError, setGenerateError] = useState(null);
 
   const filteredVacancies =
     selectedTrack === 'ALL'
@@ -68,6 +70,33 @@ export default function VacanciesParserPage({
       setParseError(err.message || 'Помилка парсингу вакансії');
     } finally {
       setIsParsing(false);
+    }
+  };
+
+  const handleGenerateVacancyTests = async (vacancyId) => {
+    if (!vacancyId) return;
+    setIsGeneratingForId(vacancyId);
+    setGenerateError(null);
+
+    try {
+      const data = await apiFetch('/api/questions/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          vacancyId,
+          count: 4
+        })
+      });
+      onRefresh(data);
+      onStartVacancyInterview(vacancyId);
+      navigate('/interview');
+    } catch (err) {
+      setGenerateError(
+        err.status === 404
+          ? 'Бекенд ще оновлюється після деплою нової функції генерації — спробуйте ще раз через 1 хвилину.'
+          : err.message || 'Не вдалося згенерувати питання під вакансію.'
+      );
+    } finally {
+      setIsGeneratingForId(null);
     }
   };
 
@@ -145,21 +174,34 @@ export default function VacanciesParserPage({
           {/* Відображення згенерованого JSON об'єкта парсера */}
           {parsedJsonResult && (
             <div style={{ marginTop: '18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
                 <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--sky-800)' }}>
                   ✅ Згенерований JSON вакансії ({parsedJsonResult.matchedQuestionIds?.length || 0} питань підтягнуто з БД):
                 </span>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ padding: '6px 12px', fontSize: '0.8rem' }}
-                  onClick={() => {
-                    onStartVacancyInterview(parsedJsonResult.id);
-                    navigate('/interview');
-                  }}
-                >
-                  🎯 Тренуватись під цю вакансію
-                </button>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    disabled={Boolean(isGeneratingForId)}
+                    onClick={() => handleGenerateVacancyTests(parsedJsonResult.id)}
+                  >
+                    {isGeneratingForId === parsedJsonResult.id
+                      ? '⏳ Генеруємо тести...'
+                      : '✨ Згенерувати унікальні тести (AI)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    onClick={() => {
+                      onStartVacancyInterview(parsedJsonResult.id);
+                      navigate('/interview');
+                    }}
+                  >
+                    🎯 Тренуватись під цю вакансію
+                  </button>
+                </div>
               </div>
               <pre
                 className="code-editor-field"
@@ -217,7 +259,7 @@ export default function VacanciesParserPage({
               {currentVacancy.description}
             </p>
 
-            <div style={{ display: 'flex', gap: '10px', marginBottom: '18px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn-primary"
@@ -230,12 +272,39 @@ export default function VacanciesParserPage({
               </button>
               <button
                 type="button"
+                className="btn-amber"
+                disabled={Boolean(isGeneratingForId)}
+                onClick={() => handleGenerateVacancyTests(currentVacancy.id)}
+              >
+                {isGeneratingForId === currentVacancy.id
+                  ? '⏳ Генеруємо нові тести...'
+                  : '✨ Згенерувати унікальні тести (AI)'}
+              </button>
+              <button
+                type="button"
                 className="btn-secondary"
                 onClick={() => navigate('/roadmap')}
               >
-                🗺️ Відкрити Roadmap під цю вакансію
+                🗺️ Відкрити Roadmap
               </button>
             </div>
+
+            {generateError && (
+              <div
+                style={{
+                  background: 'var(--rose-100)',
+                  border: '1px solid rgba(225, 29, 72, 0.35)',
+                  color: '#9f1239',
+                  borderRadius: '12px',
+                  padding: '9px 12px',
+                  marginBottom: '14px',
+                  fontSize: '0.84rem',
+                  fontWeight: 600
+                }}
+              >
+                ⚠️ {generateError}
+              </div>
+            )}
 
             <h4 style={{ margin: '0 0 10px', fontSize: '0.94rem', color: 'var(--sky-900)' }}>
               Необхідні скіли вакансії та положення ваших флажків:
