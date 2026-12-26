@@ -25,20 +25,35 @@ function getGeminiMeetModel() {
 export async function generateProjectMeetQuestions({
   vacancy,
   selectedProject = null,
+  selectedSkillIds = null,
   interviewContext = null,
   skillsCatalog = [],
   language = 'uk'
 }) {
   const model = getGeminiMeetModel();
-  if (!model || (!selectedProject && !interviewContext?.previousInterviewNotes && !interviewContext?.companyOverview)) {
+  const hasSelectedSkills = Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0;
+  if (
+    !model ||
+    (!selectedProject &&
+      !interviewContext?.previousInterviewNotes &&
+      !interviewContext?.companyOverview &&
+      !hasSelectedSkills)
+  ) {
     return [];
   }
 
   const isEn = language === 'en';
-  const reqSkills = (vacancy?.requiredSkills || []).slice(0, 4);
-  const allowedSkillIds = new Set(
-    reqSkills.map((rs) => rs.skillId).filter((id) => skillsCatalog.some((s) => s.id === id))
-  );
+  const skillsMap = new Map(skillsCatalog.map((s) => [s.id, s]));
+  const focusSkillObjs = hasSelectedSkills
+    ? selectedSkillIds
+        .filter((id) => skillsMap.has(id))
+        .slice(0, 5)
+        .map((id) => ({ skillId: id, name: skillsMap.get(id).name }))
+    : (vacancy?.requiredSkills || [])
+        .slice(0, 4)
+        .map((rs) => ({ skillId: rs.skillId, name: rs.name || skillsMap.get(rs.skillId)?.name || rs.skillId }));
+
+  const allowedSkillIds = new Set(focusSkillObjs.map((s) => s.skillId));
   const fallbackSkillId = [...allowedSkillIds][0] || skillsCatalog[0]?.id || 'nodejs_backend';
 
   try {
@@ -58,7 +73,7 @@ export async function generateProjectMeetQuestions({
       .filter(Boolean)
       .join('\n');
 
-    const skillsText = reqSkills
+    const skillsText = focusSkillObjs
       .map((rs) => `- ${rs.skillId}: ${rs.name}`)
       .join('\n');
 
@@ -129,32 +144,70 @@ export function createMeetSession({
   questions = [],
   interviewContext = null,
   selectedProject = null,
+  selectedSkillIds = null,
   customPlan = []
 }) {
   const isEn = language === 'en';
-  const reqSkillIds = (vacancy?.requiredSkills || []).map((s) => s.skillId);
+  const reqSkillIds =
+    Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0
+      ? selectedSkillIds
+      : (vacancy?.requiredSkills || []).map((s) => s.skillId);
 
   let plan = [];
   if (Array.isArray(customPlan) && customPlan.length > 0) {
     plan = customPlan;
   } else {
-    // Формуємо план 4 питань під обрану вакансію: 1 теорія -> 1 простий лайв-кодинг (пошарений екран!) -> решта
+    // Формуємо план 4 питань під обрані скіли/вакансію: 1 теорія -> 1 простий лайв-кодинг (пошарений екран!) -> решта
     const vacancyQuestions = questions.filter((q) => reqSkillIds.includes(q.skillId));
     const theoryPool = vacancyQuestions.filter((q) => q.type === 'theory');
     const codingPool = vacancyQuestions.filter((q) => q.type === 'coding');
     const fallbackCoding = questions.filter((q) => q.type === 'coding');
     const testPool = vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test');
 
+    // Для власних (кастомних) скілів, для яких ще немає базових питань у БД — синтезуємо цільове питання
+    const customOnlySkills = reqSkillIds
+      .filter((sid) => !vacancyQuestions.some((q) => q.skillId === sid))
+      .map((sid) => skillsCatalog.find((s) => s.id === sid))
+      .filter(Boolean);
+
+    const syntheticCustomSteps = customOnlySkills.slice(0, 2).map((sk, idx) => ({
+      questionId: `q_custom_meet_${Date.now()}_${idx}`,
+      type: 'theory',
+      skillId: sk.id,
+      skillName: sk.name,
+      title: isEn ? `Practical Experience with ${sk.name}` : `Практичний досвід із ${sk.name}`,
+      prompt: selectedProject
+        ? isEn
+          ? `In the context of "${selectedProject.title}", how would you apply ${sk.name} in production and what trade-offs or pitfalls should we watch out for?`
+          : `У контексті проєкту «${selectedProject.title}», як би ви застосували ${sk.name} у продакшені та які підводні камені чи компроміси варто врахувати?`
+        : isEn
+        ? `Tell me about your hands-on experience with ${sk.name}: what architecture patterns, best practices, and common pitfalls do you consider most important?`
+        : `Розкажіть про свій практичний досвід із ${sk.name}: які ключові практики, архітектурні рішення та типові помилки ви вважаєте найважливішими?`,
+      hint: isEn
+        ? `Mention architecture trade-offs, performance/reliability, and real edge cases in ${sk.name}.`
+        : `Згадайте архітектурні компроміси, продуктивність/надійність та реальні edge cases у роботі з ${sk.name}.`,
+      subtopic: sk.name,
+      starterCode: '',
+      expectedConcepts: [sk.name, 'архітектура', 'edge cases', 'метрики та тестування'],
+      referenceSolution: ''
+    }));
+
     const preferredOrder = [
-      ...(theoryPool.slice(0, 1)),
+      ...theoryPool.slice(0, 1),
       ...(codingPool.length > 0 ? codingPool.slice(0, 1) : fallbackCoding.slice(0, 1)),
-      ...(theoryPool.slice(1)),
-      ...(codingPool.slice(1)),
+      ...theoryPool.slice(1),
+      ...codingPool.slice(1),
       ...testPool
     ];
 
+    // Якщо користувач спеціально додав кастомний скіл — ставимо його першим перед лайв-кодингом!
+    if (syntheticCustomSteps.length > 0) {
+      plan.push(syntheticCustomSteps[0]);
+    }
+
     const seenIds = new Set();
     for (const q of preferredOrder) {
+      if (plan.length >= 4) break;
       if (!seenIds.has(q.id)) {
         seenIds.add(q.id);
         const skillMeta = skillsCatalog.find((s) => s.id === q.skillId);
@@ -176,7 +229,10 @@ export function createMeetSession({
           referenceSolution: q.referenceSolution || ''
         });
       }
-      if (plan.length >= 4) break;
+    }
+
+    for (const extra of syntheticCustomSteps.slice(1)) {
+      if (plan.length < 4) plan.push(extra);
     }
   }
 

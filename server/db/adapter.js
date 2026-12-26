@@ -438,6 +438,12 @@ export async function syncUserToSupabase(user) {
   if (error) console.warn('Supabase user sync warning:', error.message);
 }
 
+export async function syncSkillToSupabase(skill) {
+  if (!supabaseClient || !dbStatus.supabaseConnected) return;
+  const { error } = await supabaseClient.from('skills').upsert(toDbSkill(skill));
+  if (error) console.warn('Supabase skill sync warning:', error.message);
+}
+
 export async function syncUserSkillToSupabase(userSkill) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
   const { error } = await supabaseClient.from('user_skills').upsert(toDbUserSkill(userSkill));

@@ -221,4 +221,29 @@ console.log(
   `✅ Тест 11 пройдено: Досьє згенерувало ${dossierRes.dossier.possibleProjects.length} проєкти, невідомі поля чесно = null (N/A)`
 );
 
+// Тест 12: Власний (кастомний) скіл у плані співбесіди навіть без базових питань у БД
+const customSkill = {
+  id: 'custom_dbt_test',
+  name: 'dbt & Data Modeling',
+  category: 'Data Science',
+  description: 'Власна навичка кандидата: dbt',
+  approvalThreshold: 75,
+  baseDecayRate: 0.0045
+};
+const customMeet = createMeetSession({
+  user: SEED_USERS[0],
+  vacancy: SEED_VACANCIES[2],
+  language: 'uk',
+  skillsCatalog: [...SEED_SKILLS, customSkill],
+  questions: SEED_QUESTIONS,
+  selectedSkillIds: ['custom_dbt_test', 'sql_postgres']
+});
+assert.ok(
+  customMeet.plan.some((step) => step.skillId === 'custom_dbt_test'),
+  'План співбесіди має включати власний доданий скіл кандидата'
+);
+console.log(
+  `✅ Тест 12 пройдено: Співбесіда автоматично включила власний скіл "${customSkill.name}" у план (${customMeet.plan.length} етапи)`
+);
+
 console.log('🎉 Усі тести системи успішно пройдено!');
