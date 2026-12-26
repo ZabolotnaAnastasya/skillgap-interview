@@ -1696,15 +1696,92 @@ body.theme-dark {
   }
 }
 
+/* ==========================================================================
+   6.8. Одноколонкове CV та 4-сторінкова структура друку (PDF / Word)
+   ========================================================================== */
+.cv-single-column-sheet {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cv-header-flex {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 2px solid var(--sky-500);
+  padding-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.cv-avatar-photo {
+  width: 88px;
+  height: 88px;
+  border-radius: 16px;
+  object-fit: cover;
+  border: 2px solid var(--sky-400);
+  flex-shrink: 0;
+}
+
+.cv-section-block {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cv-section-heading {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sky-700);
+  border-bottom: 1px solid var(--sky-200);
+  padding-bottom: 4px;
+}
+
+.cv-exp-entry {
+  padding: 10px 0 14px;
+  border-bottom: 1px dashed var(--sky-200);
+}
+
+.cv-exp-entry:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.cv-verify-code-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--sky-100);
+  color: var(--sky-900);
+  border: 1px solid var(--sky-300);
+}
+
 @media print {
+  @page {
+    size: A4;
+    margin: 14mm 15mm;
+  }
   .sky-parallax-stage,
   .top-navbar,
   .no-print {
     display: none !important;
   }
-  body {
+  body,
+  html,
+  .app-shell {
     background: #ffffff !important;
-    color: #000000 !important;
+    color: #0f172a !important;
   }
   .main-container {
     max-width: 100%;
@@ -1712,7 +1789,19 @@ body.theme-dark {
   }
   .glass-card {
     box-shadow: none !important;
-    border: 1px solid #cbd5e1 !important;
+    border: none !important;
     background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 0 12px !important;
+    border-radius: 0 !important;
+  }
+  .cv-print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+    padding-top: 4px !important;
+  }
+  .skill-flag-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
