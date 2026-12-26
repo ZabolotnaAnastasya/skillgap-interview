@@ -19,6 +19,9 @@ export default function InterviewTrainerPage({
   const [usedHint, setUsedHint] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [outcome, setOutcome] = useState(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generateNotice, setGenerateNotice] = useState(null);
+  const [generateError, setGenerateError] = useState(null);
 
   const activeVacancy = vacancies.find((v) => v.id === activeVacancyId) || vacancies[0];
 
@@ -97,6 +100,41 @@ export default function InterviewTrainerPage({
     setCurrentIndex((prev) => (prev + 1) % activePool.length);
   };
 
+  const handleGenerateOnTheSpot = async () => {
+    setIsGenerating(true);
+    setGenerateNotice(null);
+    setGenerateError(null);
+
+    try {
+      const data = await apiFetch('/api/questions/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          vacancyId: activeVacancy?.id || null,
+          skillId: filterSkillId !== 'ALL' ? filterSkillId : null,
+          count: 4
+        })
+      });
+      onRefresh(data);
+      setFilterType('ALL');
+      setCurrentIndex(0);
+      setOutcome(null);
+      const createdCount = data.generatedQuestions?.length || 4;
+      const engineLabel =
+        data.generatorEngine === 'gemini-llm' ? 'Google Gemini AI' : 'Адаптивний генератор';
+      setGenerateNotice(
+        `✨ Згенеровано ${createdCount} нових завдань під вакансію «${activeVacancy?.title || user?.targetRole}» (${engineLabel}). Вони вже перші у черзі!`
+      );
+    } catch (err) {
+      setGenerateError(
+        err.status === 404
+          ? 'Бекенд ще оновлюється після деплою нової функції генерації — спробуйте ще раз через 1 хвилину.'
+          : err.message || 'Не вдалося згенерувати питання.'
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const typeBadgeMap = {
     test: '📝 Технічний тест',
     english_test: '🇬🇧 Тест IT English',
@@ -154,8 +192,51 @@ export default function InterviewTrainerPage({
             >
               🔄 Сезонний експрес-тест
             </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={isGenerating}
+              onClick={handleGenerateOnTheSpot}
+              title="Згенерувати свіжі тести, теорію та кодинг-завдання саме під обрану вакансію"
+            >
+              {isGenerating ? '⏳ Генеруємо під вакансію...' : '✨ Згенерувати питання під вакансію (AI)'}
+            </button>
           </div>
         </div>
+
+        {generateNotice && (
+          <div
+            style={{
+              background: 'var(--emerald-100)',
+              border: '1px solid rgba(5, 150, 105, 0.35)',
+              color: '#065f46',
+              borderRadius: '12px',
+              padding: '10px 14px',
+              marginBottom: '12px',
+              fontSize: '0.86rem',
+              fontWeight: 600
+            }}
+          >
+            {generateNotice}
+          </div>
+        )}
+
+        {generateError && (
+          <div
+            style={{
+              background: 'var(--rose-100)',
+              border: '1px solid rgba(225, 29, 72, 0.35)',
+              color: '#9f1239',
+              borderRadius: '12px',
+              padding: '10px 14px',
+              marginBottom: '12px',
+              fontSize: '0.86rem',
+              fontWeight: 600
+            }}
+          >
+            ⚠️ {generateError}
+          </div>
+        )}
 
         {/* Фільтри за скілом та типом етапу */}
         <div
@@ -227,9 +308,16 @@ export default function InterviewTrainerPage({
                 gap: '8px'
               }}
             >
-              <span className="status-pill claimed">
-                {typeBadgeMap[currentQuestion.type] || currentQuestion.type}
-              </span>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="status-pill claimed">
+                  {typeBadgeMap[currentQuestion.type] || currentQuestion.type}
+                </span>
+                {(currentQuestion.isAiGenerated || currentQuestion.id?.startsWith('q_ai_gen_')) && (
+                  <span className="status-pill verified" style={{ fontSize: '0.76rem' }}>
+                    ✨ AI On-the-Spot
+                  </span>
+                )}
+              </div>
               <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--sky-700)' }}>
                 {difficultyLabelMap[currentQuestion.difficulty]} • Питання {(currentIndex % activePool.length) + 1} із {activePool.length}
               </span>
