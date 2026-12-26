@@ -512,11 +512,43 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
 
   recommendations.push({
     type: 'structure',
-    title: 'Формула опису досягнень (Action Verb + Tech Skill + Measurable Impact)',
-    detail: 'Замість переліку обов’язків використовуйте вимірювані результати: наприклад, «Розробила RAG-пайплайн та LLM-парсер вакансій зі структурованим JSON-виходом, що підвищило точність підбору питань до 92%».'
+    title: 'Одноколонкове CV, тайтл під іменем та активний GitHub',
+    detail:
+      'Використовуйте одноколонкову структуру без перевантаження: додайте під ім’ям точний тайтл (напр., «AI/ML Engineer Intern | Data Science Student»), активне посилання на GitHub (pet-проєкти, ноутбуки) та замініть «Personal Statements» на короткий «Summary».'
+  });
+
+  recommendations.push({
+    type: 'structure',
+    title: 'Action-oriented досвід, охайні Hard/Soft Skills та сертифікати',
+    detail:
+      'У Hard Skills дотримуйтесь єдиного регістру (з великої літери) і прибирайте загальні фрази на кшталт «Strong foundation in math». Soft Skills подавайте у форматі «Компетенція — її практичне підтвердження», публікації скоротіть до ключових із посиланням, а сертифікати профільних курсів обов’язково винесіть у блок Education & Certifications.'
   });
 
   const roleTitle = targetVacancy ? targetVacancy.title : `${user.seniority} ${user.targetRole}`;
+
+  // Ключові слова обраної вакансії для автоматичного жирного виділення в CV
+  const vacancyKeywords = [
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name),
+    ...(targetVacancy?.requiredSkills || [])
+      .map((rs) => rs.name.split(/[&,(]/)[0].trim())
+      .filter((w) => w.length >= 2),
+    targetVacancy?.track,
+    'Python',
+    'SQL',
+    'PostgreSQL',
+    'Node.js',
+    'React',
+    'TypeScript',
+    'Machine Learning',
+    'RAG',
+    'LLM',
+    'Pandas',
+    'A/B',
+    'REST API',
+    'Docker'
+  ].filter(Boolean);
+
+  const uniqueKeywords = [...new Set(vacancyKeywords)];
 
   const generatedCv = {
     fullName: user.name,
@@ -524,16 +556,28 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
     targetHeadline: roleTitle,
     englishLevel: user.englishLevel,
     matchScoreWithTarget: matchAnalysis ? matchAnalysis.currentMatchScore : null,
+    vacancyKeywords: uniqueKeywords,
     summary:
       user.bio ||
-      `Вмотивований фахівець напрямку ${user.targetRole} (${user.seniority}) із практично верифікованими знаннями у ключових технологіях стеку та рівнем англійської ${user.englishLevel}.`,
+      `Results-oriented ${roleTitle} (${user.seniority}) with hands-on verified experience in ${
+        verifiedSkills
+          .slice(0, 3)
+          .map((s) => s.skillName)
+          .join(', ') || user.targetRole
+      }. Experienced in building data-driven and web engineering solutions, with English level ${
+        user.englishLevel
+      } and proven readiness for commercial team projects.`,
     verifiedCompetencies: verifiedSkills.map((s) => ({
+      skillId: s.skillId,
       name: s.skillName,
       category: s.category,
       score: s.effectiveMasteryScore,
+      verificationCode: s.verificationCode || null,
+      lastVerifiedAt: s.lastVerifiedAt || null,
       badge: `Підтверджено на тех. співбесіді (${s.effectiveMasteryScore}%)`
     })),
     inProgressCompetencies: [...needsReverifySkills, ...claimedSkills].map((s) => ({
+      skillId: s.skillId,
       name: s.skillName,
       category: s.category,
       score: s.effectiveMasteryScore,
@@ -544,13 +588,32 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
     })),
     suggestedProjectsSection: [
       {
-        title: `Профільний проєкт напрямку ${user.targetRole}`,
-        techStack: verifiedSkills.slice(0, 4).map((s) => s.skillName).join(' • ') || 'Node.js • React • SQL • AI API',
+        title: `${roleTitle} — Профільний інженерний проєкт`,
+        period: '2025 – Present',
+        techStack:
+          verifiedSkills
+            .slice(0, 5)
+            .map((s) => s.skillName)
+            .join(', ') || 'Python, SQL, Node.js, React, LLM API',
         bullets: [
-          'Проєктування клієнт-серверної архітектури та реляційної бази даних із дотриманням принципів чистого коду.',
-          'Реалізація алгоритмічної обробки даних, автоматизованої перевірки гіпотез та інтеграції із зовнішніми REST / LLM API.',
-          'Оптимізація швидкодії запитів та покриття ключової бізнес-логіки функціональними тестами.'
+          'Developed end-to-end client-server architecture and relational PostgreSQL schema with clean modular code.',
+          'Implemented algorithmic data processing, vacancy parsing pipelines, and automated verification of engineering hypotheses.',
+          'Optimized query latency and covered critical business logic with automated unit and functional tests.'
         ]
+      }
+    ],
+    defaultSoftSkills: [
+      {
+        name: 'Collaboration & Teamwork',
+        proof: 'Effective collaboration across cross-functional engineering and product teams'
+      },
+      {
+        name: 'Adaptability & Flexibility',
+        proof: 'Ability to adjust quickly to changing technical priorities and business requirements'
+      },
+      {
+        name: 'Resilience & Composure',
+        proof: 'Ability to stay focused and productive under tight deadlines and technical interview pressure'
       }
     ]
   };

@@ -17,7 +17,8 @@ import {
   hashPassword,
   verifyPassword,
   signToken,
-  verifyToken
+  verifyToken,
+  generateSkillVerificationCode
 } from './services/authService.js';
 import {
   createMeetSession,
@@ -250,5 +251,26 @@ assert.ok(
 console.log(
   `✅ Тест 12 пройдено: Співбесіда автоматично включила власний скіл "${customSkill.name}" у план (${customMeet.plan.length} етапи)`
 );
+
+// Тест 13: Детермінований криптографічний код верифікації скіла (SKY-XXXX-XXXX)
+const code1 = generateSkillVerificationCode({
+  userId: 'user_demo_1',
+  skillId: 'nodejs_backend',
+  lastVerifiedAt: '2026-12-01T10:00:00.000Z'
+});
+const code2 = generateSkillVerificationCode({
+  userId: 'user_demo_1',
+  skillId: 'nodejs_backend',
+  lastVerifiedAt: '2026-12-01T10:00:00.000Z'
+});
+const codeOther = generateSkillVerificationCode({
+  userId: 'user_demo_1',
+  skillId: 'sql_postgres',
+  lastVerifiedAt: '2026-12-01T10:00:00.000Z'
+});
+assert.match(code1, /^SKY-[A-F0-9]{4}-[A-F0-9]{4}$/, 'Код має відповідати формату SKY-XXXX-XXXX');
+assert.equal(code1, code2, 'Код має бути детермінованим для однакових даних');
+assert.notEqual(code1, codeOther, 'Різні скіли мають отримувати різні коди підтвердження');
+console.log(`✅ Тест 13 пройдено: Код верифікації скіла працює (${code1} ≠ ${codeOther})`);
 
 console.log('🎉 Усі тести системи успішно пройдено!');

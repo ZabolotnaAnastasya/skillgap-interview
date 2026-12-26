@@ -38,7 +38,8 @@ import {
   hashPassword,
   verifyPassword,
   signToken,
-  requireAuth
+  requireAuth,
+  generateSkillVerificationCode
 } from './services/authService.js';
 import {
   createMeetSession,
@@ -98,7 +99,21 @@ function getEvaluatedUserSkills(userId) {
 
   return db.userSkills
     .filter((us) => us.userId === user.id)
-    .map((us) => evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset));
+    .map((us) => {
+      const evaluated = evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset);
+      const verificationCode =
+        evaluated.effectiveStatus === 'verified' || evaluated.effectiveStatus === 'needs_reverification'
+          ? generateSkillVerificationCode({
+              userId: user.id,
+              skillId: us.skillId,
+              lastVerifiedAt: us.lastVerifiedAt || ''
+            })
+          : null;
+      return {
+        ...evaluated,
+        verificationCode
+      };
+    });
 }
 
 function getUserWeeklyHistory(userId) {
@@ -250,6 +265,57 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/public/catalog', (_req, res) => {
   res.json(buildPublicCatalogPayload());
+});
+
+// Публічна перевірка справжності підтвердженого скіла за унікальним кодом SKY-XXXX-XXXX
+app.get('/api/verify/:code', (req, res) => {
+  const normalizedCode = String(req.params.code || '').trim().toUpperCase();
+  if (!normalizedCode) {
+    return res.status(400).json({ valid: false, error: 'Вкажіть код перевірки (напр., SKY-XXXX-XXXX).' });
+  }
+
+  const skillsMap = getSkillsMap();
+  for (const user of db.users) {
+    const userSkillsList = db.userSkills.filter((us) => us.userId === user.id);
+    for (const us of userSkillsList) {
+      if (!us.lastVerifiedAt && us.status !== 'verified') continue;
+      const code = generateSkillVerificationCode({
+        userId: user.id,
+        skillId: us.skillId,
+        lastVerifiedAt: us.lastVerifiedAt || ''
+      });
+      if (code === normalizedCode) {
+        const evaluated = evaluateSkillWithForgetting(
+          us,
+          skillsMap.get(us.skillId),
+          user.simulatedDaysOffset || 0
+        );
+        return res.json({
+          valid: true,
+          code,
+          candidateName: user.name,
+          targetRole: user.targetRole,
+          skillName: evaluated.skillName,
+          category: evaluated.category,
+          masteryScore: evaluated.effectiveMasteryScore,
+          status: evaluated.effectiveStatus,
+          verifiedAt: us.lastVerifiedAt,
+          seasonConfirmations: us.seasonConfirmations || 0,
+          passedStages: {
+            test: Boolean(us.passedTest),
+            theory: Boolean(us.passedTheory),
+            coding: Boolean(us.passedCoding)
+          }
+        });
+      }
+    }
+  }
+
+  return res.status(404).json({
+    valid: false,
+    code: normalizedCode,
+    error: 'Код перевірки не знайдено у реєстрі підтверджених компетенцій SkyPrep.'
+  });
 });
 
 app.post('/api/auth/login', (req, res) => {

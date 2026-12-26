@@ -114,3 +114,17 @@ export function optionalAuth(req, _res, next) {
   req.authUser = verifyToken(token);
   next();
 }
+
+/**
+ * Генерує криптографічно підписаний верифікаційний код справжності підтвердженого скіла
+ * Формат: SKY-XXXX-XXXX (HMAC-SHA256 від userId + skillId + дати верифікації)
+ */
+export function generateSkillVerificationCode({ userId, skillId, lastVerifiedAt = '' }) {
+  const payload = `${userId}::${skillId}::${String(lastVerifiedAt || '').slice(0, 10)}`;
+  const hex = crypto
+    .createHmac('sha256', config.jwtSecret)
+    .update(payload)
+    .digest('hex')
+    .toUpperCase();
+  return `SKY-${hex.slice(0, 4)}-${hex.slice(4, 8)}`;
+}
