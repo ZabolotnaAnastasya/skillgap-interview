@@ -153,8 +153,13 @@ assert.ok(turn1.recruiterReply.length > 10, 'Рекрутер має повер�
 assert.ok(turn1.mentionedConcepts.length >= 2, 'Мають бути виділені згадані концепти');
 const summary = generateMeetSummary({ session: meetSess });
 assert.equal(summary.turnsCount, 1, 'У підсумку має бути враховано 1 відповідь');
+assert.equal(summary.questionReviews.length, 1, 'Звіт має містити детальний розбір кожного питання');
+assert.ok(
+  summary.questionReviews[0].candidateAnswer && summary.questionReviews[0].referenceSolution,
+  'Розбір питання має містити відповідь кандидата та зразок сильної відповіді'
+);
 console.log(
-  `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%)`
+  `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%, звіт по ${summary.questionReviews.length} питанню)`
 );
 
 // Тест 9: On-the-spot AI генерація питань під обрану вакансію

@@ -366,6 +366,7 @@ Tasks:
 2. Evaluate technical accuracy across BOTH explanation and written code ("scoreRatio" from 0.0 to 1.0) and verbal communication clarity ("communicationScore" from 40 to 100).
 3. Identify which concepts from expectedConcepts were covered ("mentionedConcepts") and missed ("missedConcepts").
 4. Write a concise, natural spoken "recruiterReply" (2-4 sentences max, suitable for Text-to-Speech) reacting to the candidate's answer and either asking a clarifying follow-up ("askedFollowUp": true) OR moving smoothly to the next topic ("askedFollowUp": false; if the next topic is coding, mention that you are sharing your coding screen so they can write code right in the window!).
+5. Provide a concise, strong "sampleAnswer" (2-4 sentences or short code snippet in the interview language) showing how a strong candidate would answer this question cleanly.
 
 Return STRICT JSON:
 {
@@ -375,6 +376,7 @@ Return STRICT JSON:
   "mentionedConcepts": ["..."],
   "missedConcepts": ["..."],
   "feedback": "Short 1-2 sentence technical note",
+  "sampleAnswer": "Strong reference answer for the post-interview report",
   "askedFollowUp": false,
   "recruiterReply": "Natural spoken reply + next question"
 }`;
@@ -400,6 +402,7 @@ Return STRICT JSON:
           mentionedConcepts: Array.isArray(parsed.mentionedConcepts) ? parsed.mentionedConcepts : [],
           missedConcepts: Array.isArray(parsed.missedConcepts) ? parsed.missedConcepts : [],
           feedback: parsed.feedback || '',
+          sampleAnswer: String(parsed.sampleAnswer || currentItem.referenceSolution || '').trim(),
           askedFollowUp: Boolean(parsed.askedFollowUp && shouldAskFollowUp),
           recruiterReply: parsed.recruiterReply,
           engine: audioBase64 ? 'gemini-native-audio-stt' : 'gemini-llm'
@@ -468,6 +471,11 @@ Return STRICT JSON:
       mentionedConcepts: evalRes.mentionedConcepts,
       missedConcepts: evalRes.missedConcepts,
       feedback: evalRes.feedback,
+      sampleAnswer:
+        currentItem.referenceSolution ||
+        (isEn
+          ? `A strong answer should clearly cover: ${(currentItem.expectedConcepts || []).join(', ') || currentItem.subtopic}.`
+          : `Сильна відповідь має структуровано розкрити ключові концепти: ${(currentItem.expectedConcepts || []).join(', ') || currentItem.subtopic}.`),
       askedFollowUp: askFollowUpNow,
       recruiterReply,
       engine: 'hybrid-semantic'
@@ -484,15 +492,32 @@ Return STRICT JSON:
     timestamp: nowIso
   });
 
+  const resolvedSampleAnswer =
+    result.sampleAnswer ||
+    currentItem.referenceSolution ||
+    (isEn
+      ? `Cover key concepts: ${(currentItem.expectedConcepts || []).join(', ') || currentItem.subtopic}.`
+      : `Розкрийте ключові аспекти: ${(currentItem.expectedConcepts || []).join(', ') || currentItem.subtopic}.`);
+
   session.evaluations.push({
+    stepNumber: session.evaluations.length + 1,
     stepIndex: session.currentStepIndex,
+    questionId: currentItem.questionId,
+    questionType: currentItem.type || 'theory',
+    questionTitle: currentItem.title,
+    questionPrompt: currentItem.prompt,
     skillId: currentItem.skillId,
     skillName: currentItem.skillName,
     subtopic: currentItem.subtopic,
+    candidateAnswer: result.candidateTranscript,
+    candidateCode: cleanCode || null,
     scoreRatio: result.scoreRatio,
+    scorePercent: Math.round(result.scoreRatio * 100),
     communicationScore: result.communicationScore,
     mentionedConcepts: result.mentionedConcepts,
     missedConcepts: result.missedConcepts,
+    feedback: result.feedback,
+    referenceSolution: resolvedSampleAnswer,
     usedHint
   });
 
@@ -582,6 +607,8 @@ export function generateMeetSummary({ session }) {
   return {
     sessionId: session.id,
     vacancyTitle: session.vacancyTitle,
+    company: session.company,
+    selectedProject: session.selectedProject || null,
     language: session.language,
     turnsCount: evals.length,
     technicalAccuracy,
@@ -590,6 +617,7 @@ export function generateMeetSummary({ session }) {
     skillsTouched: [...skillsTouched],
     strengths: [...strengthsSet].slice(0, 6),
     roadmapAdditions: [...gapsSet].slice(0, 6),
+    questionReviews: evals,
     verdict,
     finishedAt: new Date().toISOString()
   };
