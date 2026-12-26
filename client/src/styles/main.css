@@ -1741,9 +1741,9 @@ body.theme-dark {
 }
 
 .cv-avatar-photo {
-  width: 88px;
-  height: 88px;
-  border-radius: 16px;
+  width: 132px;
+  height: 132px;
+  border-radius: 18px;
   object-fit: cover;
   border: 2px solid var(--sky-400);
   flex-shrink: 0;
@@ -1829,15 +1829,20 @@ body.theme-dark {
     -webkit-box-decoration-break: clone;
   }
   .cv-header-flex,
-  .cv-exp-entry,
   .cv-section-keep-together,
   .cv-cert-card-wrap,
   .skill-flag-card,
+  .cv-section-block li,
   table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
-  .cv-section-heading {
+  .cv-exp-entry {
+    orphans: 3;
+    widows: 3;
+  }
+  .cv-section-heading,
+  .cv-exp-header {
     break-after: avoid !important;
     page-break-after: avoid !important;
   }
