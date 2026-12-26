@@ -1732,7 +1732,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
 
           {/* SUMMARY */}
           {exportReadyCv.sections.summary && exportReadyCv.summary && (
-            <section className="cv-section-block">
+            <section className="cv-section-block cv-section-keep-together">
               <h3 className="cv-section-heading">Summary</h3>
               <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
                 <HighlightedText text={exportReadyCv.summary} keywords={vacancyKeywords} />
@@ -1742,7 +1742,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
 
           {/* HARD SKILLS */}
           {exportReadyCv.sections.hardSkills && exportReadyCv.includedHardSkills.length > 0 && (
-            <section className="cv-section-block">
+            <section className="cv-section-block cv-section-keep-together">
               <h3 className="cv-section-heading">Hard Skills</h3>
               <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.75, color: 'var(--text-main)' }}>
                 <HighlightedText
@@ -1847,7 +1847,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* EDUCATION & CERTIFICATIONS */}
           {exportReadyCv.sections.education &&
             exportReadyCv.educationItems.some((e) => e.enabled !== false && e.text.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Education & Certifications</h3>
                 <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.educationItems
@@ -1867,7 +1867,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* LANGUAGES */}
           {exportReadyCv.sections.languages &&
             exportReadyCv.languages.some((l) => l.enabled !== false && l.name.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Languages</h3>
                 <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
                   {exportReadyCv.languages
@@ -1881,7 +1881,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* PUBLICATIONS & CONFERENCES (посилання текстом, якщо є) */}
           {exportReadyCv.sections.publications &&
             exportReadyCv.publications.some((p) => p.enabled !== false && p.title.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Publications & Conferences</h3>
                 <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.publications
@@ -1901,7 +1901,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* ACHIEVEMENTS */}
           {exportReadyCv.sections.achievements &&
             exportReadyCv.achievements.some((a) => a.enabled !== false && a.text.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Achievements</h3>
                 <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.achievements
@@ -1918,7 +1918,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* VOLUNTEERING & COMMUNITY */}
           {exportReadyCv.sections.volunteering &&
             exportReadyCv.volunteering.some((v) => v.enabled !== false && v.text.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Volunteering & Community</h3>
                 <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.volunteering
@@ -1935,7 +1935,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           {/* SOFT SKILLS */}
           {exportReadyCv.sections.softSkills &&
             exportReadyCv.softSkills.some((s) => s.enabled !== false && s.name.trim()) && (
-              <section className="cv-section-block">
+              <section className="cv-section-block cv-section-keep-together">
                 <h3 className="cv-section-heading">Soft Skills</h3>
                 <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.softSkills
@@ -1975,7 +1975,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
 
         <div className="grid-3" style={{ marginBottom: '16px' }}>
           {userSkills.map((sk) => (
-            <div key={sk.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div key={sk.id} className="cv-cert-card-wrap">
               <SkillFlagCard
                 skillName={sk.skillName}
                 category={sk.category}

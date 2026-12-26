@@ -1585,6 +1585,11 @@ body.theme-dark {
     border-radius: 18px;
   }
 
+  .cv-single-column-sheet {
+    padding: 16px 14px;
+    gap: 16px;
+  }
+
   .grid-2,
   .grid-3,
   .meet-stage-grid,
@@ -1704,8 +1709,8 @@ body.theme-dark {
   max-width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 20px 24px;
+  gap: 22px;
+  padding: 36px 44px;
 }
 
 .cv-plain-url {
@@ -1713,6 +1718,17 @@ body.theme-dark {
   font-size: 0.78rem;
   color: var(--sky-800);
   word-break: break-all;
+}
+
+.cv-cert-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cv-section-keep-together {
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .cv-header-flex {
@@ -1778,7 +1794,7 @@ body.theme-dark {
 @media print {
   @page {
     size: A4;
-    margin: 18mm 18mm 18mm 20mm;
+    margin: 22mm 22mm 22mm 25mm;
   }
   .sky-parallax-stage,
   .top-navbar,
@@ -1790,6 +1806,7 @@ body.theme-dark {
   .app-shell {
     background: #ffffff !important;
     color: #0f172a !important;
+    line-height: 1.5 !important;
   }
   .main-container {
     max-width: 100%;
@@ -1799,21 +1816,30 @@ body.theme-dark {
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
-    padding: 4mm 2mm !important;
-    margin: 0 0 12px !important;
+    padding: 2mm 0 !important;
+    margin: 0 0 10px !important;
     border-radius: 0 !important;
   }
   .cv-single-column-sheet {
-    padding: 2mm 2mm !important;
-    gap: 16px !important;
+    padding: 0 !important;
+    gap: 18px !important;
+  }
+  .cv-header-flex,
+  .cv-exp-entry,
+  .cv-section-keep-together,
+  .cv-cert-card-wrap,
+  .skill-flag-card,
+  table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .cv-section-heading {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
   }
   .cv-print-page-break {
     break-before: page !important;
     page-break-before: always !important;
-    padding-top: 4mm !important;
-  }
-  .skill-flag-card {
-    break-inside: avoid;
-    page-break-inside: avoid;
+    padding-top: 2mm !important;
   }
 }

@@ -173,17 +173,22 @@ function wRun(text, { bold = false, italic = false, size = 21, color = '1E293B' 
   return `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }
 
-function wParagraph(runsXml, { spaceBefore = 40, spaceAfter = 100, line = 276, bottomBorder = false } = {}) {
+function wParagraph(
+  runsXml,
+  { spaceBefore = 50, spaceAfter = 120, line = 340, bottomBorder = false, keepNext = false, keepLines = true } = {}
+) {
   const borderXml = bottomBorder
-    ? `<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="0284C7"/></w:pBdr>`
+    ? `<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="5" w:color="0284C7"/></w:pBdr>`
     : '';
-  return `<w:p><w:pPr>${borderXml}<w:spacing w:before="${spaceBefore}" w:after="${spaceAfter}" w:line="${line}" w:lineRule="auto"/></w:pPr>${runsXml}</w:p>`;
+  const keepNextXml = keepNext ? '<w:keepNext/>' : '';
+  const keepLinesXml = keepLines ? '<w:keepLines/>' : '';
+  return `<w:p><w:pPr>${keepNextXml}${keepLinesXml}${borderXml}<w:spacing w:before="${spaceBefore}" w:after="${spaceAfter}" w:line="${line}" w:lineRule="auto"/></w:pPr>${runsXml}</w:p>`;
 }
 
 function wSectionTitle(title) {
   return wParagraph(
     wRun(title.toUpperCase(), { bold: true, size: 23, color: '0369A1' }),
-    { spaceBefore: 220, spaceAfter: 90, bottomBorder: true }
+    { spaceBefore: 240, spaceAfter: 100, bottomBorder: true, keepNext: true, keepLines: true }
   );
 }
 
@@ -199,18 +204,21 @@ function wKeywordParagraph(text, keywords, opts = {}) {
   );
   return wParagraph(runs.join(''), {
     spaceBefore: opts.spaceBefore ?? 30,
-    spaceAfter: opts.spaceAfter ?? 90,
-    line: opts.line ?? 280
+    spaceAfter: opts.spaceAfter ?? 110,
+    line: opts.line ?? 340,
+    keepNext: Boolean(opts.keepNext),
+    keepLines: true
   });
 }
 
-function wBullet(text, keywords) {
+function wBullet(text, keywords, { keepNext = false } = {}) {
   const parts = splitTextWithBoldKeywords(text, keywords);
   const runs = [
     wRun('•  ', { bold: true, size: 21, color: '0284C7' }),
     ...parts.map((p) => wRun(p.text, { bold: p.bold, size: 21, color: '1E293B' }))
   ];
-  return `<w:p><w:pPr><w:ind w:left="320" w:hanging="180"/><w:spacing w:before="20" w:after="70" w:line="276" w:lineRule="auto"/></w:pPr>${runs.join('')}</w:p>`;
+  const keepNextXml = keepNext ? '<w:keepNext/>' : '';
+  return `<w:p><w:pPr>${keepNextXml}<w:keepLines/><w:ind w:left="340" w:hanging="180"/><w:spacing w:before="25" w:after="85" w:line="340" w:lineRule="auto"/></w:pPr>${runs.join('')}</w:p>`;
 }
 
 function wPageBreak() {
@@ -320,23 +328,23 @@ export function buildCvDocxBytes({
     blocks.push(wKeywordParagraph(formattedSkills, keywords, { spaceAfter: 120 }));
   }
 
-  // EXPERIENCE & PROJECTS (збільшені відступи між позиціями для читабельності!)
+  // EXPERIENCE & PROJECTS (збільшені відступи + keepNext щоб жоден блок не рвався сторінкою!)
   const enabledExp = (cvState.experienceItems || []).filter((item) => item.enabled !== false);
   if (cvState.sections.experience && enabledExp.length > 0) {
     blocks.push(wSectionTitle('Experience & Projects'));
     for (const exp of enabledExp) {
+      const cleanBullets = (exp.bullets || []).filter((b) => String(b || '').trim());
       blocks.push(
         wParagraph(
           wRun(exp.roleTitle || 'Project / Role', { bold: true, size: 22, color: '0F172A' }) +
             (exp.period ? wRun(`   (${exp.period})`, { italic: true, size: 20, color: '64748B' }) : ''),
-          { spaceBefore: 160, spaceAfter: 60 }
+          { spaceBefore: 180, spaceAfter: 65, keepNext: cleanBullets.length > 0 || Boolean(exp.techStack) }
         )
       );
-      for (const b of exp.bullets || []) {
-        if (String(b || '').trim()) {
-          blocks.push(wBullet(b, keywords));
-        }
-      }
+      cleanBullets.forEach((b, bIdx) => {
+        const isLastLine = bIdx === cleanBullets.length - 1 && !exp.techStack;
+        blocks.push(wBullet(b, keywords, { keepNext: !isLastLine }));
+      });
       if (exp.techStack) {
         blocks.push(
           wParagraph(
@@ -344,47 +352,59 @@ export function buildCvDocxBytes({
               splitTextWithBoldKeywords(exp.techStack, keywords)
                 .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
                 .join(''),
-            { spaceBefore: 40, spaceAfter: 140 }
+            { spaceBefore: 40, spaceAfter: 160, keepNext: false }
           )
         );
       }
     }
   }
 
-  // PET PROJECTS & DEMOS (посилання текстом + стек технологій!)
+  // PET PROJECTS & DEMOS (посилання текстом + keepNext щоб блок проєкту не розривався!)
   const enabledPetProjects = (cvState.petProjects || []).filter((p) => p.enabled !== false && p.title);
   if (cvState.sections.petProjects && enabledPetProjects.length > 0) {
     blocks.push(wSectionTitle('Pet Projects & Live Demos'));
     for (const proj of enabledPetProjects) {
+      const projLinks = [
+        proj.repoUrl ? `Repo: ${formatDisplayUrl(proj.repoUrl)}` : '',
+        proj.demoUrl ? `Demo: ${formatDisplayUrl(proj.demoUrl)}` : ''
+      ].filter(Boolean);
+      const hasDesc = Boolean(proj.description);
+      const hasStack = Boolean(proj.techStack);
+      const hasLinks = projLinks.length > 0;
+
       blocks.push(
         wParagraph(wRun(proj.title, { bold: true, size: 22, color: '0F172A' }), {
-          spaceBefore: 140,
-          spaceAfter: 40
+          spaceBefore: 160,
+          spaceAfter: 45,
+          keepNext: hasDesc || hasStack || hasLinks
         })
       );
-      if (proj.description) {
-        blocks.push(wKeywordParagraph(proj.description, keywords, { spaceBefore: 10, spaceAfter: 50 }));
+      if (hasDesc) {
+        blocks.push(
+          wKeywordParagraph(proj.description, keywords, {
+            spaceBefore: 10,
+            spaceAfter: 55,
+            keepNext: hasStack || hasLinks
+          })
+        );
       }
-      if (proj.techStack) {
+      if (hasStack) {
         blocks.push(
           wParagraph(
             wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
               splitTextWithBoldKeywords(proj.techStack, keywords)
                 .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
                 .join(''),
-            { spaceBefore: 10, spaceAfter: 40 }
+            { spaceBefore: 10, spaceAfter: hasLinks ? 45 : 140, keepNext: hasLinks }
           )
         );
       }
-      const projLinks = [
-        proj.repoUrl ? `Repo: ${formatDisplayUrl(proj.repoUrl)}` : '',
-        proj.demoUrl ? `Demo: ${formatDisplayUrl(proj.demoUrl)}` : ''
-      ].filter(Boolean);
-      if (projLinks.length > 0) {
+      if (hasLinks) {
         blocks.push(
           wParagraph(wRun(projLinks.join('   |   '), { size: 19, color: '0369A1' }), {
             spaceBefore: 10,
-            spaceAfter: 110
+            spaceAfter: 140,
+            keepNext: false
           })
         );
       }
@@ -542,7 +562,7 @@ export function buildCvDocxBytes({
             color: '0F172A'
           }) +
             wRun(`   (${modeTitle}, ${dt})`, { size: 19, color: '64748B' }),
-          { spaceBefore: 120, spaceAfter: 40 }
+          { spaceBefore: 140, spaceAfter: 45, keepNext: typeof delta === 'number' || Boolean(hits || misses) }
         )
       );
       if (typeof delta === 'number') {
@@ -553,15 +573,15 @@ export function buildCvDocxBytes({
               size: 20,
               color: delta >= 0 ? '059669' : 'E11D48'
             }),
-            { spaceBefore: 10, spaceAfter: 40 }
+            { spaceBefore: 10, spaceAfter: 45, keepNext: Boolean(hits || misses) }
           )
         );
       }
       if (hits) {
-        blocks.push(wBullet(`Підтверджені концепти: ${hits}`, []));
+        blocks.push(wBullet(`Підтверджені концепти: ${hits}`, [], { keepNext: Boolean(misses) }));
       }
       if (misses) {
-        blocks.push(wBullet(`Зони розвитку: ${misses}`, []));
+        blocks.push(wBullet(`Зони розвитку: ${misses}`, [], { keepNext: false }));
       }
     });
   }
@@ -572,7 +592,7 @@ export function buildCvDocxBytes({
     ${blocks.join('\n    ')}
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="450" w:footer="450" w:gutter="0"/>
+      <w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="450" w:footer="450" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
