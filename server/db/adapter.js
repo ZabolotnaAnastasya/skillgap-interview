@@ -536,6 +536,12 @@ export async function syncVacancyToSupabase(vacancy) {
   if (error) console.warn('Supabase vacancy sync warning:', error.message);
 }
 
+export async function deleteVacancyFromSupabase(vacancyId) {
+  if (!supabaseClient || !dbStatus.supabaseConnected) return;
+  const { error } = await supabaseClient.from('vacancies').delete().eq('id', vacancyId);
+  if (error) console.warn('Supabase vacancy delete warning:', error.message);
+}
+
 export async function syncQuestionToSupabase(question) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
   const { error } = await supabaseClient.from('questions').upsert(toDbQuestion(question));

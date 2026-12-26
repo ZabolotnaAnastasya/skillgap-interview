@@ -297,6 +297,12 @@ function enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestion
     .filter((q) => skillIdsSet.has(q.skillId))
     .map((q) => q.id);
 
+  const cleanSummary = String(parsed.summary || '').trim();
+  const fullContextDesc =
+    cleanSummary && cleanSummary.length >= 120
+      ? cleanSummary
+      : String(rawText || '').trim().slice(0, 1800);
+
   return {
     id: `vac_custom_${Date.now()}`,
     title: parsed.title || 'Цільова ІТ-вакансія',
@@ -304,7 +310,7 @@ function enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestion
     track: parsed.track || 'Fullstack Developer',
     seniority: parsed.seniority || 'Junior / Middle',
     englishLevel: parsed.englishLevel || 'B2',
-    description: parsed.summary || rawText.slice(0, 300),
+    description: fullContextDesc,
     isCustom: true,
     parserEngine,
     requiredSkills: normalizedSkills,
@@ -720,6 +726,129 @@ export async function generateCvSummaryWithLLM({
   return {
     summary: generated.replace(/\s+/g, ' ').trim(),
     engine: 'field-composer-fallback'
+  };
+}
+
+/**
+ * 4.6. Повна адаптація CV під конкретну збережену вакансію (Headline + Summary + ключові слова + релевантні скіли та пет-проєкти)
+ */
+export async function tailorCvForVacancyWithLLM({
+  user,
+  targetVacancy,
+  cvDraft = {},
+  verifiedSkills = []
+}) {
+  const allHardSkills = [...new Set([
+    ...(cvDraft.includedHardSkills || []),
+    ...(verifiedSkills || []).map((s) => s.skillName),
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name)
+  ])].filter(Boolean);
+
+  const allPetProjects = Array.isArray(cvDraft.petProjects) ? cvDraft.petProjects : [];
+  const baseKeywords = [
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name),
+    ...(targetVacancy?.requiredSkills || [])
+      .map((rs) => rs.name.split(/[&,(]/)[0].trim())
+      .filter((w) => w.length >= 2),
+    targetVacancy?.track
+  ].filter(Boolean);
+
+  const model = getGeminiModel();
+  if (model && targetVacancy) {
+    try {
+      const prompt = `Ти — Senior Tech Recruiter та ATS-експерт. Адаптуй резюме кандидата СТРОГО під конкретну вакансію, використовуючи реальні дані кандидата (нічого не вигадуй!).
+
+ЦІЛЬОВА ВАКАНСІЯ:
+- Назва: "${targetVacancy.title}" (${targetVacancy.seniority || ''}, ${targetVacancy.track || ''})
+- Компанія: "${targetVacancy.company || ''}"
+- Опис вакансії: "${String(targetVacancy.description || '').slice(0, 1800)}"
+- Вимоги вакансії: ${(targetVacancy.requiredSkills || []).map((rs) => `${rs.name} (${rs.implicitReason || ''})`).join('; ')}
+
+ПРОФІЛЬ І ПОЛЯ КАНДИДАТА:
+- Поточний тайтл: "${cvDraft.headline || user?.targetRole || ''}"
+- Доступні Hard Skills кандидата: ${allHardSkills.join(', ')}
+- Досвід: ${(cvDraft.experienceItems || []).map((e) => `${e.roleTitle} (${e.techStack}): ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
+- Pet-проєкти кандидата (id + назва + стек): ${allPetProjects.map((p) => `[${p.id}] ${p.title} (${p.techStack}) — ${p.description}`).join(' | ') || 'немає'}
+- Освіта: ${(cvDraft.educationItems || []).map((e) => e.text).join('; ') || 'не вказано'}
+- Мови: ${(cvDraft.languages || []).map((l) => `${l.name} (${l.level})`).join(', ') || user?.englishLevel || 'B2'}
+
+Поверни СТРОГО JSON:
+{
+  "headline": "Точний ATS-тайтл під цю вакансію (напр., 'Data Science Intern | ML & Predictive Analytics')",
+  "summary": "Сильне 3-4 речення Summary англійською під цю вакансію з ключовими словами та фактами кандидата",
+  "selectedHardSkills": ["Тільки найрелевантніші скіли зі списку кандидата під цю вакансію (5-10 шт.)"],
+  "selectedPetProjectIds": ["id пет-проєктів кандидата, які найбільше підходять під вакансію"],
+  "vacancyKeywords": ["8-14 точних ключових слів/технологій із вакансії для жирного виділення в CV"]
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (parsed?.headline && parsed?.summary) {
+        const validPetIds = new Set(allPetProjects.map((p) => p.id));
+        const chosenPetIds = Array.isArray(parsed.selectedPetProjectIds)
+          ? parsed.selectedPetProjectIds.filter((id) => validPetIds.has(id))
+          : allPetProjects.map((p) => p.id);
+
+        return {
+          headline: String(parsed.headline).trim(),
+          summary: String(parsed.summary).trim(),
+          selectedHardSkills:
+            Array.isArray(parsed.selectedHardSkills) && parsed.selectedHardSkills.length > 0
+              ? parsed.selectedHardSkills.map((s) => String(s).trim()).filter(Boolean)
+              : allHardSkills.slice(0, 8),
+          selectedPetProjectIds:
+            chosenPetIds.length > 0 ? chosenPetIds : allPetProjects.slice(0, 2).map((p) => p.id),
+          vacancyKeywords: [
+            ...new Set([
+              ...(Array.isArray(parsed.vacancyKeywords) ? parsed.vacancyKeywords : []),
+              ...baseKeywords
+            ])
+          ].filter(Boolean),
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini CV vacancy tailor fallback:', err.message);
+    }
+  }
+
+  // Детермінований фолбек адаптації під конкретну вакансію
+  const vacTextLower = `${targetVacancy?.title || ''} ${targetVacancy?.description || ''} ${baseKeywords.join(' ')}`.toLowerCase();
+  const matchedSkills = allHardSkills.filter((sk) => {
+    const token = sk.split(/[&,(]/)[0].trim().toLowerCase();
+    return token.length >= 2 && vacTextLower.includes(token);
+  });
+  const finalSkills = matchedSkills.length >= 3 ? matchedSkills : allHardSkills.slice(0, 8);
+
+  const matchedPets = allPetProjects
+    .filter((p) => {
+      const stackText = `${p.techStack || ''} ${p.title || ''} ${p.description || ''}`.toLowerCase();
+      return baseKeywords.some((kw) => kw.length >= 2 && stackText.includes(kw.toLowerCase()));
+    })
+    .map((p) => p.id);
+  const finalPetIds = matchedPets.length > 0 ? matchedPets : allPetProjects.slice(0, 2).map((p) => p.id);
+
+  const summaryOut = await generateCvSummaryWithLLM({
+    user,
+    targetVacancy,
+    cvDraft: {
+      ...cvDraft,
+      headline: targetVacancy?.title || cvDraft.headline,
+      includedHardSkills: finalSkills,
+      petProjects: allPetProjects.map((p) => ({ ...p, enabled: finalPetIds.includes(p.id) }))
+    },
+    verifiedSkills
+  });
+
+  return {
+    headline: targetVacancy
+      ? `${targetVacancy.title} | ${targetVacancy.seniority || user?.seniority || 'Junior'}`
+      : cvDraft.headline,
+    summary: summaryOut.summary,
+    selectedHardSkills: finalSkills,
+    selectedPetProjectIds: finalPetIds,
+    vacancyKeywords: [...new Set(baseKeywords)],
+    engine: 'adaptive-vacancy-matcher'
   };
 }
 

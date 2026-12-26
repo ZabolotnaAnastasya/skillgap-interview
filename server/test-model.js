@@ -9,6 +9,7 @@ import {
   parseVacancyWithLLM,
   evaluateCandidateAnswer,
   generateCvSummaryWithLLM,
+  tailorCvForVacancyWithLLM,
   generateVacancyQuestionsWithLLM,
   generateCaseStudyWithLLM,
   evaluateCaseStudySubmission,
@@ -294,5 +295,40 @@ const summaryRes = await generateCvSummaryWithLLM({
 assert.ok(summaryRes.summary.includes('Python'), 'Згенероване Summary має враховувати вказані скіли');
 assert.ok(summaryRes.summary.includes('Trajectory Reconstruction Demo'), 'Summary має враховувати пет-проєкти');
 console.log(`✅ Тест 14 пройдено: Автогенерація Summary по полях CV працює (${summaryRes.engine})`);
+
+// Тест 15: Повна адаптація CV під конкретну збережену приватну вакансію (підбір скілів та пет-проєктів)
+const privateVacancy = {
+  id: 'vac_custom_private_1',
+  userId: 'user_demo_1',
+  isCustom: true,
+  title: 'Junior Data Scientist (Churn & A/B)',
+  company: 'Sweet Analytics',
+  track: 'Data Scientist',
+  seniority: 'Junior',
+  description: 'Looking for Data Scientist skilled in Python, Pandas, SQL, A/B testing and ML.',
+  requiredSkills: [
+    { skillId: 'python_data', name: 'Python & Pandas' },
+    { skillId: 'stats_probability', name: 'Statistics & A/B' },
+    { skillId: 'sql_postgres', name: 'SQL' }
+  ]
+};
+const tailoredCv = await tailorCvForVacancyWithLLM({
+  user: SEED_USERS[0],
+  targetVacancy: privateVacancy,
+  cvDraft: {
+    headline: 'Software Student',
+    includedHardSkills: ['Python', 'SQL', 'React', 'CSS'],
+    petProjects: [
+      { id: 'pet_ml', title: 'Churn Predictor', techStack: 'Python, Pandas, SQL', description: 'ML churn model' },
+      { id: 'pet_css', title: 'CSS Parallax Site', techStack: 'HTML, CSS', description: 'Static landing' }
+    ]
+  },
+  verifiedSkills: []
+});
+assert.ok(tailoredCv.selectedPetProjectIds.includes('pet_ml'), 'Адаптація має вибрати релевантний DS пет-проєкт');
+assert.ok(tailoredCv.summary.length > 30, 'Має бути згенероване Summary під конкретну вакансію');
+console.log(
+  `✅ Тест 15 пройдено: Адаптація CV під приватну вакансію обрала ${tailoredCv.selectedPetProjectIds.length} релевантний проєкт (${tailoredCv.engine})`
+);
 
 console.log('🎉 Усі тести системи успішно пройдено!');

@@ -13,6 +13,7 @@ import {
   syncSkillToSupabase,
   syncUserSkillToSupabase,
   syncVacancyToSupabase,
+  deleteVacancyFromSupabase,
   syncQuestionToSupabase,
   syncWeeklyHistoryToSupabase,
   syncInterviewSessionToSupabase
@@ -30,6 +31,7 @@ import {
   extractSkillsFromBio,
   generateCandidateCV,
   generateCvSummaryWithLLM,
+  tailorCvForVacancyWithLLM,
   generateVacancyQuestionsWithLLM,
   generateCaseStudyWithLLM,
   evaluateCaseStudySubmission,
@@ -155,6 +157,21 @@ function buildPublicCatalogPayload() {
   };
 }
 
+function getAccessibleVacanciesForUser(userId) {
+  // Сувора приватність: користувач бачить тільки базові шаблони (!isCustom) + ВЛАСНІ приватні вакансії (userId === userId)
+  return db.vacancies.filter((v) => !v.isCustom || v.userId === userId);
+}
+
+function findAccessibleVacancy(userId, vacancyId, fallbackTrack = null) {
+  const accessible = getAccessibleVacanciesForUser(userId);
+  return (
+    accessible.find((v) => v.id === vacancyId) ||
+    (fallbackTrack ? accessible.find((v) => v.track === fallbackTrack) : null) ||
+    accessible[0] ||
+    null
+  );
+}
+
 function buildBootstrapPayload(userId, activeVacancyId = null) {
   const user = db.users.find((u) => u.id === userId);
   if (!user) return null;
@@ -162,10 +179,8 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
   const skillsMap = getSkillsMap();
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
 
-  // Користувач бачить усі базові вакансії + свої розпарсені вакансії
-  const visibleVacancies = db.vacancies.filter(
-    (v) => !v.isCustom || !v.userId || v.userId === user.id
-  );
+  // Сувора приватність: чужі користувацькі вакансії НІКОЛИ не показуються іншим користувачам
+  const visibleVacancies = getAccessibleVacanciesForUser(user.id);
 
   const vacanciesWithMatch = visibleVacancies.map((vac) => {
     const analysis = calculateVacancyMatchAndRoadmap(vac, evaluatedSkills, skillsMap, db.questions);
@@ -524,10 +539,7 @@ app.post('/api/cv/generate-summary', requireAuth, async (req, res) => {
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
-  const targetVacancy =
-    db.vacancies.find((v) => v.id === vacancyId) ||
-    db.vacancies.find((v) => v.track === user.targetRole) ||
-    db.vacancies[0];
+  const targetVacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
   const verifiedSkills = getEvaluatedUserSkills(user.id).filter(
     (s) => s.effectiveStatus === 'verified'
   );
@@ -540,6 +552,34 @@ app.post('/api/cv/generate-summary', requireAuth, async (req, res) => {
   });
 
   res.json(result);
+});
+
+// Повна адаптація CV під конкретну збережену (включно з приватною) вакансію
+app.post('/api/cv/tailor', requireAuth, async (req, res) => {
+  const { cvDraft = {}, vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const targetVacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
+  if (!targetVacancy) {
+    return res.status(404).json({ error: 'Вакансію не знайдено або немає доступу.' });
+  }
+
+  const verifiedSkills = getEvaluatedUserSkills(user.id).filter(
+    (s) => s.effectiveStatus === 'verified'
+  );
+  const tailored = await tailorCvForVacancyWithLLM({
+    user,
+    targetVacancy,
+    cvDraft,
+    verifiedSkills
+  });
+
+  res.json({
+    vacancyId: targetVacancy.id,
+    vacancyTitle: targetVacancy.title,
+    ...tailored
+  });
 });
 
 app.post('/api/skills/claim', requireAuth, async (req, res) => {
@@ -663,6 +703,25 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
   });
 });
 
+// Видалення власної приватної вакансії користувача (інші користувачі не мають доступу)
+app.delete('/api/vacancies/:id', requireAuth, async (req, res) => {
+  const vacId = String(req.params.id || '');
+  const idx = db.vacancies.findIndex((v) => v.id === vacId);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Вакансію не знайдено.' });
+  }
+  const vac = db.vacancies[idx];
+  if (!vac.isCustom || vac.userId !== req.authUser.userId) {
+    return res.status(403).json({ error: 'Можна видаляти лише власні додані вакансії.' });
+  }
+
+  db.vacancies.splice(idx, 1);
+  await deleteVacancyFromSupabase(vacId);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json(buildBootstrapPayload(req.authUser.userId));
+});
+
 app.post('/api/questions/generate', requireAuth, async (req, res) => {
   const {
     vacancyId = null,
@@ -674,10 +733,7 @@ app.post('/api/questions/generate', requireAuth, async (req, res) => {
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
-  const vacancy =
-    db.vacancies.find((v) => v.id === vacancyId) ||
-    db.vacancies.find((v) => v.track === user.targetRole) ||
-    db.vacancies[0];
+  const vacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
 
   if (!vacancy) {
     return res.status(404).json({ error: 'Вакансію для генерації питань не знайдено.' });
@@ -728,10 +784,7 @@ app.post('/api/training/case-study/generate', requireAuth, async (req, res) => {
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
-  const vacancy =
-    db.vacancies.find((v) => v.id === vacancyId) ||
-    db.vacancies.find((v) => v.track === user.targetRole) ||
-    db.vacancies[0];
+  const vacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
 
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
   const result = await generateCaseStudyWithLLM({
@@ -1038,10 +1091,7 @@ app.post('/api/meet/dossier', requireAuth, async (req, res) => {
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
-  const vacancy =
-    db.vacancies.find((v) => v.id === vacancyId) ||
-    db.vacancies.find((v) => v.track === user.targetRole) ||
-    db.vacancies[0];
+  const vacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
 
   const evaluatedSkills = getEvaluatedUserSkills(user.id);
   const result = await generateInterviewDossierWithLLM({
@@ -1069,10 +1119,7 @@ app.post('/api/meet/start', requireAuth, async (req, res) => {
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
-  const vacancy =
-    db.vacancies.find((v) => v.id === vacancyId) ||
-    db.vacancies.find((v) => v.track === user.targetRole) ||
-    db.vacancies[0];
+  const vacancy = findAccessibleVacancy(user.id, vacancyId, user.targetRole);
 
   const hasCustomSelection = Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0;
   const customPlan =
