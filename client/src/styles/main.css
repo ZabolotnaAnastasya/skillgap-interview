@@ -495,6 +495,79 @@ body.theme-dark {
   gap: 20px;
 }
 
+.skills-grid-2 {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.btn-danger-ghost {
+  background: transparent;
+  color: var(--rose-600);
+  border: 1px solid rgba(225, 29, 72, 0.28);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.1);
+  border-color: var(--rose-600);
+}
+
+.btn-danger-solid {
+  background: linear-gradient(135deg, #ef4444, #e11d48);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(225, 29, 72, 0.35);
+}
+
+.btn-danger-solid:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.confirm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.confirm-modal-dialog {
+  width: 100%;
+  max-width: 460px;
+  background: var(--card-bg-strong);
+  border: 1px solid var(--card-border);
+  border-radius: 20px;
+  padding: 22px 24px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .grid-3 {
   width: 100%;
   display: grid;
@@ -508,6 +581,34 @@ body.theme-dark {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 16px;
   margin-bottom: 22px;
+}
+
+.profile-hero-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sky-200);
+}
+
+.profile-hero-stat-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--sky-200);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.profile-hero-stat-value {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--sky-700);
+  line-height: 1.2;
 }
 
 .form-grid-2 {
@@ -1591,6 +1692,7 @@ body.theme-dark {
   }
 
   .grid-2,
+  .skills-grid-2,
   .grid-3,
   .meet-stage-grid,
   .gmeet-screenshare-layout {
@@ -1613,7 +1715,8 @@ body.theme-dark {
     min-height: 220px;
   }
 
-  .grid-4-stats {
+  .grid-4-stats,
+  .profile-hero-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }

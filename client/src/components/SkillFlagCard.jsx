@@ -25,6 +25,8 @@ export default function SkillFlagCard({
   implicitReason = null,
   actionLabel = null,
   onAction = null,
+  onDelete = null,
+  deleteLabel = '🗑️ Видалити',
   compact = false
 }) {
   const clampedScore = Math.max(0, Math.min(100, Math.round(masteryScore)));
@@ -143,15 +145,37 @@ export default function SkillFlagCard({
         </div>
       )}
 
-      {actionLabel && onAction && (
-        <div style={{ marginTop: '4px', display: 'flex', justifyContent: 'flex-end' }}>
-          <button
-            type="button"
-            onClick={onAction}
-            className={status === 'needs_reverification' ? 'btn-amber' : 'btn-secondary'}
-          >
-            {actionLabel}
-          </button>
+      {((actionLabel && onAction) || onDelete) && (
+        <div
+          style={{
+            marginTop: 'auto',
+            paddingTop: '4px',
+            display: 'flex',
+            justifyContent: onDelete ? 'space-between' : 'flex-end',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap'
+          }}
+        >
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="btn-danger-ghost"
+              title={`Видалити скіл «${skillName}»`}
+            >
+              {deleteLabel}
+            </button>
+          )}
+          {actionLabel && onAction && (
+            <button
+              type="button"
+              onClick={onAction}
+              className={status === 'needs_reverification' ? 'btn-amber' : 'btn-secondary'}
+            >
+              {actionLabel}
+            </button>
+          )}
         </div>
       )}
     </div>

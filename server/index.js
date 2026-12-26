@@ -12,6 +12,7 @@ import {
   syncUserToSupabase,
   syncSkillToSupabase,
   syncUserSkillToSupabase,
+  deleteUserSkillFromSupabase,
   syncVacancyToSupabase,
   deleteVacancyFromSupabase,
   syncQuestionToSupabase,
@@ -674,6 +675,30 @@ app.post('/api/skills/custom', requireAuth, async (req, res) => {
   res.status(201).json({
     ...buildBootstrapPayload(user.id),
     createdSkill: skillObj
+  });
+});
+
+app.delete('/api/skills/:skillId', requireAuth, async (req, res) => {
+  const { skillId } = req.params;
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const idx = db.userSkills.findIndex(
+    (us) => us.userId === user.id && us.skillId === skillId
+  );
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Скіл не знайдено у вашому профілі.' });
+  }
+
+  const skillMeta = db.skills.find((s) => s.id === skillId);
+  db.userSkills.splice(idx, 1);
+  await deleteUserSkillFromSupabase(user.id, skillId);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json({
+    ...buildBootstrapPayload(user.id),
+    removedSkillId: skillId,
+    removedSkillName: skillMeta?.name || skillId
   });
 });
 
