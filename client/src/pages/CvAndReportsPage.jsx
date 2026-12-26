@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import VacancySelect from '../components/VacancySelect.jsx';
 import { apiFetch } from '../services/api.js';
 import {
   downloadCvDocxFile,
@@ -171,6 +173,7 @@ function hydrateStoredCvProfile(savedObj, fallbackMaster) {
 }
 
 export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }) {
+  const navigate = useNavigate();
   const {
     user,
     userSkills = [],
@@ -289,6 +292,63 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
   const [isSavingDb, setIsSavingDb] = useState(false);
   const [saveNotice, setSaveNotice] = useState(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+  const [isTailoringForVacancy, setIsTailoringForVacancy] = useState(false);
+  const [customTailoredKeywords, setCustomTailoredKeywords] = useState([]);
+
+  // Ключові слова (базові + витягнуті AI при адаптації під конкретну вакансію)
+  const effectiveKeywords = useMemo(
+    () => [...new Set([...vacancyKeywords, ...customTailoredKeywords])],
+    [vacancyKeywords, customTailoredKeywords]
+  );
+
+  const savedCvVariantIds = useMemo(
+    () => new Set(Object.keys(cvDraft.vacancyVariants || {})),
+    [cvDraft.vacancyVariants]
+  );
+
+  // Повна 1-клік адаптація CV під конкретну збережену вакансію (Headline + Summary + Hard Skills + Pet Projects + Keywords)
+  const handleTailorCvForSelectedVacancy = async () => {
+    if (!targetVacancy) return;
+    setIsTailoringForVacancy(true);
+    setSaveNotice(null);
+    try {
+      const data = await apiFetch('/api/cv/tailor', {
+        method: 'POST',
+        body: JSON.stringify({
+          cvDraft,
+          vacancyId: targetVacancy.id
+        })
+      });
+      setCvDraft((prev) => ({
+        ...prev,
+        headline: data.headline || prev.headline,
+        summary: data.summary || prev.summary,
+        includedHardSkills:
+          Array.isArray(data.selectedHardSkills) && data.selectedHardSkills.length > 0
+            ? data.selectedHardSkills.map((s) => normalizeSkillCapitalization(s))
+            : prev.includedHardSkills,
+        petProjects: (prev.petProjects || []).map((p) =>
+          Array.isArray(data.selectedPetProjectIds)
+            ? { ...p, enabled: data.selectedPetProjectIds.includes(p.id) }
+            : p
+        )
+      }));
+      if (Array.isArray(data.vacancyKeywords)) {
+        setCustomTailoredKeywords(data.vacancyKeywords);
+      }
+      setSaveNotice(
+        `✨ CV адаптовано під «${targetVacancy.title}» (${
+          data.engine === 'gemini-llm' ? 'Google Gemini AI' : 'Адаптивний матчер'
+        }): оновлено тайтл, Summary, релевантні скіли, пет-проєкти та ключові слова! Натисніть «💾 Зберегти CV в БД», щоб зафіксувати версію.`
+      );
+    } catch {
+      // Клієнтський фолбек адаптації, якщо бекенд оновлюється
+      handleAutoSelectPetProjectsByVacancy();
+      await handleGenerateSummaryFromFields();
+    } finally {
+      setIsTailoringForVacancy(false);
+    }
+  };
 
   // Верифікація коду справжності скіла SKY-XXXX-XXXX
   const [verifyCodeInput, setVerifyCodeInput] = useState('');
@@ -570,7 +630,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
     downloadCvDocxFile(
       {
         cvState: buildStructuredCvForExport(),
-        keywords: vacancyKeywords,
+        keywords: effectiveKeywords,
         userSkills,
         lastThreeInterviews,
         skillNameById,
@@ -642,28 +702,50 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           </div>
         </div>
 
-        {/* Перемикач цільової вакансії для адаптації CV + кнопки панелей */}
+        {/* Перемикач цільової вакансії (🔒 Приватні / 🌐 Шаблони) + 1-клік AI адаптація CV */}
         <div className="page-header-row" style={{ gap: '10px' }}>
-          <div className="inline-action-row" style={{ gap: '8px', flex: '1 1 280px' }}>
+          <div className="inline-action-row" style={{ gap: '8px', flex: '1 1 320px' }}>
             <label style={{ fontSize: '0.82rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
-              🎯 Версія під вакансію:
+              🎯 Вакансія для CV:
             </label>
-            <select
-              className="select-field select-responsive"
-              style={{ padding: '7px 10px', fontSize: '0.84rem', maxWidth: '340px' }}
+            <VacancySelect
+              vacancies={vacancies}
               value={targetVacancy?.id || ''}
-              onChange={(e) => onSelectVacancy && onSelectVacancy(e.target.value)}
+              savedCvVariantIds={savedCvVariantIds}
+              onChange={(vacId) => {
+                setCustomTailoredKeywords([]);
+                if (onSelectVacancy) onSelectVacancy(vacId);
+              }}
+              style={{ padding: '7px 10px', fontSize: '0.84rem', maxWidth: '350px' }}
+            />
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ padding: '7px 12px', fontSize: '0.8rem' }}
+              disabled={isTailoringForVacancy || !targetVacancy}
+              onClick={handleTailorCvForSelectedVacancy}
             >
-              {vacancies.map((v) => (
-                <option key={v.id} value={v.id}>
-                  [{v.track}] {v.title}
-                  {cvDraft.vacancyVariants?.[v.id] ? ' ✓ (збережено)' : ''}
-                </option>
-              ))}
-            </select>
+              {isTailoringForVacancy
+                ? '⏳ Адаптуємо CV...'
+                : '✨ Адаптувати CV під вакансію (AI)'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '7px 10px', fontSize: '0.78rem' }}
+              onClick={() => navigate('/vacancies')}
+              title="Додати нову приватну вакансію"
+            >
+              + Нова вакансія
+            </button>
           </div>
 
           <div className="inline-action-row" style={{ gap: '8px' }}>
+            {targetVacancy?.isCustom && (
+              <span className="status-pill verified" style={{ fontSize: '0.74rem' }}>
+                🔒 Приватна вакансія
+              </span>
+            )}
             <button
               type="button"
               className={showBuilder ? 'btn-primary' : 'btn-secondary'}
@@ -678,7 +760,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
               style={{ padding: '6px 12px', fontSize: '0.82rem' }}
               onClick={() => setShowRecruiterTips((v) => !v)}
             >
-              💡 Поради рекрутерів ({recommendations.length}) {showRecruiterTips ? '▲' : '▼'}
+              💡 Поради ({recommendations.length}) {showRecruiterTips ? '▲' : '▼'}
             </button>
           </div>
         </div>
@@ -1735,7 +1817,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
             <section className="cv-section-block cv-section-keep-together">
               <h3 className="cv-section-heading">Summary</h3>
               <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
-                <HighlightedText text={exportReadyCv.summary} keywords={vacancyKeywords} />
+                <HighlightedText text={exportReadyCv.summary} keywords={effectiveKeywords} />
               </p>
             </section>
           )}
@@ -1749,7 +1831,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                   text={exportReadyCv.includedHardSkills
                     .map((s) => normalizeSkillCapitalization(s))
                     .join('  •  ')}
-                  keywords={vacancyKeywords}
+                  keywords={effectiveKeywords}
                 />
               </p>
             </section>
@@ -1785,14 +1867,14 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                       >
                         {(proj.bullets || []).map((b, j) => (
                           <li key={j} style={{ marginBottom: '5px' }}>
-                            <HighlightedText text={b} keywords={vacancyKeywords} />
+                            <HighlightedText text={b} keywords={effectiveKeywords} />
                           </li>
                         ))}
                       </ul>
                       {proj.techStack && (
                         <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)' }}>
                           <strong>Tech stack: </strong>
-                          <HighlightedText text={proj.techStack} keywords={vacancyKeywords} />
+                          <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
                         </div>
                       )}
                     </div>
@@ -1814,13 +1896,13 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                       </strong>
                       {proj.description && (
                         <p style={{ margin: '0 0 6px', fontSize: '0.89rem', lineHeight: 1.6, color: 'var(--text-main)' }}>
-                          <HighlightedText text={proj.description} keywords={vacancyKeywords} />
+                          <HighlightedText text={proj.description} keywords={effectiveKeywords} />
                         </p>
                       )}
                       {proj.techStack && (
                         <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)', marginBottom: '4px' }}>
                           <strong>Tech stack: </strong>
-                          <HighlightedText text={proj.techStack} keywords={vacancyKeywords} />
+                          <HighlightedText text={proj.techStack} keywords={effectiveKeywords} />
                         </div>
                       )}
                       {(proj.repoUrl || proj.demoUrl) && (
@@ -1854,7 +1936,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                     .filter((e) => e.enabled !== false && e.text.trim())
                     .map((ed) => (
                       <li key={ed.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={ed.text} keywords={vacancyKeywords} />
+                        <HighlightedText text={ed.text} keywords={effectiveKeywords} />
                         {ed.link && (
                           <span className="cv-plain-url"> — {formatDisplayUrl(ed.link)}</span>
                         )}
@@ -1888,7 +1970,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                     .filter((p) => p.enabled !== false && p.title.trim())
                     .map((pub) => (
                       <li key={pub.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={pub.title} keywords={vacancyKeywords} />
+                        <HighlightedText text={pub.title} keywords={effectiveKeywords} />
                         {pub.link && (
                           <span className="cv-plain-url"> — {formatDisplayUrl(pub.link)}</span>
                         )}
@@ -1908,7 +1990,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                     .filter((a) => a.enabled !== false && a.text.trim())
                     .map((ach) => (
                       <li key={ach.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={ach.text} keywords={vacancyKeywords} />
+                        <HighlightedText text={ach.text} keywords={effectiveKeywords} />
                       </li>
                     ))}
                 </ul>
@@ -1925,7 +2007,7 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
                     .filter((v) => v.enabled !== false && v.text.trim())
                     .map((vol) => (
                       <li key={vol.id} style={{ marginBottom: '5px' }}>
-                        <HighlightedText text={vol.text} keywords={vacancyKeywords} />
+                        <HighlightedText text={vol.text} keywords={effectiveKeywords} />
                       </li>
                     ))}
                 </ul>
