@@ -28,7 +28,10 @@ import {
   evaluateCandidateAnswer,
   extractSkillsFromBio,
   generateCandidateCV,
-  generateVacancyQuestionsWithLLM
+  generateVacancyQuestionsWithLLM,
+  generateCaseStudyWithLLM,
+  evaluateCaseStudySubmission,
+  generateInterviewDossierWithLLM
 } from './services/geminiService.js';
 import {
   hashPassword,
@@ -39,7 +42,8 @@ import {
 import {
   createMeetSession,
   processMeetTurn,
-  generateMeetSummary
+  generateMeetSummary,
+  generateProjectMeetQuestions
 } from './services/meetService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -482,7 +486,13 @@ app.post('/api/vacancies/parse', requireAuth, async (req, res) => {
 });
 
 app.post('/api/questions/generate', requireAuth, async (req, res) => {
-  const { vacancyId = null, skillId = null, count = 4 } = req.body || {};
+  const {
+    vacancyId = null,
+    skillId = null,
+    selectedSkillIds = null,
+    interviewContext = '',
+    count = 4
+  } = req.body || {};
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
@@ -502,9 +512,11 @@ app.post('/api/questions/generate', requireAuth, async (req, res) => {
   const { questions: generatedQuestions, engine } = await generateVacancyQuestionsWithLLM({
     vacancy,
     targetSkill,
+    selectedSkillIds: Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0 ? selectedSkillIds : null,
     userSkills: evaluatedSkills,
     skillsCatalog: db.skills,
     existingQuestions: db.questions,
+    interviewContext,
     count
   });
 
@@ -526,6 +538,132 @@ app.post('/api/questions/generate', requireAuth, async (req, res) => {
     ...buildBootstrapPayload(user.id, vacancy.id),
     generatedQuestions,
     generatorEngine: engine
+  });
+});
+
+// ============================================================================
+// ВЕЛИКА ПРАКТИЧНА ТЕХНІЧНА ТАСКА / БІЗНЕС-КЕЙС (Case Study з даними)
+// ============================================================================
+
+app.post('/api/training/case-study/generate', requireAuth, async (req, res) => {
+  const { vacancyId = null, selectedSkillIds = null, interviewContext = '' } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const vacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+
+  const evaluatedSkills = getEvaluatedUserSkills(user.id);
+  const result = await generateCaseStudyWithLLM({
+    vacancy,
+    selectedSkillIds,
+    userSkills: evaluatedSkills,
+    skillsCatalog: db.skills,
+    interviewContext
+  });
+
+  res.json(result);
+});
+
+app.post('/api/training/case-study/evaluate', requireAuth, async (req, res) => {
+  const { caseStudy, businessAnswers = [], codeOrQuery = '', vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+  if (!caseStudy || !caseStudy.title) {
+    return res.status(400).json({ error: 'Не передано дані практичного кейсу.' });
+  }
+
+  const evaluation = await evaluateCaseStudySubmission({
+    caseStudy,
+    businessAnswers,
+    codeOrQuery
+  });
+
+  const skillsMap = getSkillsMap();
+  const targetSkillIds = (caseStudy.skillIds || []).filter((id) => skillsMap.has(id)).slice(0, 3);
+  const simulatedNowIso = new Date(
+    Date.now() + Number(user.simulatedDaysOffset || 0) * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const updatedSkills = [];
+  for (const sid of targetSkillIds) {
+    let userSkill = db.userSkills.find((us) => us.userId === user.id && us.skillId === sid);
+    if (!userSkill) {
+      userSkill = {
+        id: `us_${Date.now()}_${sid}`,
+        userId: user.id,
+        skillId: sid,
+        masteryScore: 38,
+        status: 'claimed',
+        seasonConfirmations: 0,
+        passedTest: false,
+        passedTheory: false,
+        passedCoding: false,
+        lastVerifiedAt: null,
+        lastPracticedAt: simulatedNowIso,
+        knowledgeGaps: []
+      };
+      db.userSkills.push(userSkill);
+    }
+
+    const before = evaluateSkillWithForgetting(
+      userSkill,
+      skillsMap.get(sid),
+      user.simulatedDaysOffset || 0
+    );
+    const flagMove = computeFlagMovement({
+      currentMastery: before.effectiveMasteryScore,
+      scoreRatio: evaluation.scoreRatio,
+      difficulty: 3,
+      questionType: 'coding',
+      usedHint: false,
+      mode: 'full_interview'
+    });
+
+    userSkill.masteryScore = flagMove.newMastery;
+    userSkill.lastPracticedAt = simulatedNowIso;
+    if (evaluation.scoreRatio >= 0.65) {
+      userSkill.passedTheory = true;
+      if (String(codeOrQuery || '').trim().length > 25) userSkill.passedCoding = true;
+    }
+
+    await syncUserSkillToSupabase(userSkill);
+    updatedSkills.push({
+      skillId: sid,
+      skillName: skillsMap.get(sid)?.name || sid,
+      flagMove
+    });
+  }
+
+  const newSession = {
+    id: `sess_case_${Date.now()}`,
+    userId: user.id,
+    vacancyId: vacancyId || caseStudy.vacancyId || null,
+    mode: 'case_study',
+    score: Math.round(evaluation.scoreRatio * 100),
+    questionId: caseStudy.id || 'case_study',
+    skillId: targetSkillIds[0] || null,
+    results: [
+      {
+        mentionedConcepts: evaluation.mentionedConcepts || [],
+        missedConcepts: evaluation.missedConcepts || [],
+        deltaMastery: updatedSkills[0]?.flagMove?.deltaMastery ?? 0
+      }
+    ],
+    createdAt: simulatedNowIso
+  };
+  db.interviewSessions.push(newSession);
+  await syncInterviewSessionToSupabase(newSession);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json({
+    ...buildBootstrapPayload(user.id, vacancyId || caseStudy.vacancyId || null),
+    caseEvaluation: {
+      ...evaluation,
+      updatedSkills
+    }
   });
 });
 
@@ -710,8 +848,14 @@ app.post('/api/interview/answer', requireAuth, async (req, res) => {
 // ГОЛОСОВИЙ «МІТ ІЗ РЕКРУТЕРОМ» (STT + TTS + Gemini Audio + Follow-ups)
 // ============================================================================
 
-app.post('/api/meet/start', requireAuth, (req, res) => {
-  const { vacancyId = null, language = 'uk' } = req.body;
+app.post('/api/meet/dossier', requireAuth, async (req, res) => {
+  const {
+    vacancyId = null,
+    companyName = '',
+    interviewerInfo = '',
+    previousInterviewNotes = ''
+  } = req.body || {};
+
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
 
@@ -720,12 +864,54 @@ app.post('/api/meet/start', requireAuth, (req, res) => {
     db.vacancies.find((v) => v.track === user.targetRole) ||
     db.vacancies[0];
 
+  const evaluatedSkills = getEvaluatedUserSkills(user.id);
+  const result = await generateInterviewDossierWithLLM({
+    vacancy,
+    user,
+    userSkills: evaluatedSkills,
+    companyName,
+    interviewerInfo,
+    previousInterviewNotes
+  });
+
+  res.json(result);
+});
+
+app.post('/api/meet/start', requireAuth, async (req, res) => {
+  const {
+    vacancyId = null,
+    language = 'uk',
+    interviewContext = null,
+    selectedProject = null
+  } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const vacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+
+  const customPlan =
+    selectedProject || interviewContext?.previousInterviewNotes
+      ? await generateProjectMeetQuestions({
+          vacancy,
+          selectedProject,
+          interviewContext,
+          skillsCatalog: db.skills,
+          language: language === 'en' ? 'en' : 'uk'
+        })
+      : [];
+
   const session = createMeetSession({
     user,
     vacancy,
     language: language === 'en' ? 'en' : 'uk',
     skillsCatalog: db.skills,
-    questions: db.questions
+    questions: db.questions,
+    interviewContext,
+    selectedProject,
+    customPlan
   });
 
   activeMeetSessions.set(session.id, session);
@@ -736,6 +922,7 @@ app.post('/api/meet/start', requireAuth, (req, res) => {
     vacancyId: session.vacancyId,
     vacancyTitle: session.vacancyTitle,
     company: session.company,
+    selectedProject: session.selectedProject,
     language: session.language,
     totalSteps: session.plan.length,
     currentStepIndex: session.currentStepIndex,

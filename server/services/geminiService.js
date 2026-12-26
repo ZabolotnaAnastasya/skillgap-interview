@@ -567,18 +567,36 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
 export async function generateVacancyQuestionsWithLLM({
   vacancy,
   targetSkill = null,
+  selectedSkillIds = null,
   userSkills = [],
   skillsCatalog = [],
   existingQuestions = [],
+  interviewContext = '',
   count = 4
 }) {
   const safeCount = Math.max(1, Math.min(6, Number(count) || 4));
   const skillsMap = new Map(skillsCatalog.map((s) => [s.id, s]));
   const userSkillMap = new Map(userSkills.map((us) => [us.skillId, us]));
+  const cleanContext = String(interviewContext || '').trim().slice(0, 1800);
 
-  // Визначаємо пріоритетні скіли під вакансію (спочатку найслабші / з прогалинами)
+  // Визначаємо пріоритетні скіли: або вручну обраний користувачем список, або скіли вакансії
   let focusSkills = [];
-  if (targetSkill && skillsMap.has(targetSkill.id)) {
+  if (Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0) {
+    focusSkills = selectedSkillIds
+      .filter((id) => skillsMap.has(id))
+      .map((id) => {
+        const meta = skillsMap.get(id);
+        const vacReq = (vacancy?.requiredSkills || []).find((rs) => rs.skillId === id);
+        return {
+          skillId: id,
+          name: meta?.name || id,
+          category: meta?.category || 'Tech',
+          targetScore: vacReq?.targetScore || 78,
+          implicitReason:
+            vacReq?.implicitReason || `Обрано кандидатом вручну для тренування («${meta?.name || id}»)`
+        };
+      });
+  } else if (targetSkill && skillsMap.has(targetSkill.id)) {
     focusSkills = [
       {
         skillId: targetSkill.id,
@@ -640,7 +658,7 @@ export async function generateVacancyQuestionsWithLLM({
       const prompt = `Ти — Senior Technical Interviewer. Згенеруй ${safeCount} НОВИХ, практичних і реалістичних завдань для підготовки до співбесіди на вакансію:
 Назва: "${vacancy?.title || 'IT Engineer'}" (${vacancy?.seniority || 'Middle'}, ${vacancy?.track || 'Software Engineering'}, компанія: ${vacancy?.company || 'Tech Company'}).
 Опис вакансії: "${vacancy?.description || ''}"
-
+${cleanContext ? `\nДодатковий контекст від рекрутера / попередніх співбесід / Read AI (ОБОВ'ЯЗКОВО врахуй ці акценти!):\n"""\n${cleanContext}\n"""\n` : ''}
 Цільові скіли для перевірки:
 ${skillsContext}
 
@@ -876,4 +894,611 @@ function buildAdaptiveFallbackQuestions({ vacancy, focusSkills, userSkillMap, co
   }
 
   return generated;
+}
+
+/**
+ * 6. Генерація великої практичної технічної таски / бізнес-кейсу з реальними даними
+ * (Case Study: таблиця даних або логи + бізнес-питання + опціональний SQL/Python/JS код)
+ */
+const DEFAULT_CASE_STUDIES = {
+  'Data Scientist': {
+    title: 'Аналіз відтоку клієнтів (Churn) та A/B-тесту підписки у SaaS-продукту',
+    domain: 'Product Analytics & Predictive ML',
+    scenario:
+      'Продуктова команда помітила падіння утримання (Retention) на 2-й місяць після запуску нового онбордингу. Вам передали агрегований зріз по когортах та результати 14-денного A/B-експерименту. Дайте чіткі відповіді на питання бізнесу та запропонуйте рішення.',
+    datasetTitle: 'Зріз когорт користувачів та результатів A/B-тесту (N = 24 000)',
+    datasetColumns: ['Когорта / Група', 'Користувачів', 'Конверсія в оплату', 'Churn 30д (%)', 'ARPU ($)', 'p-value'],
+    datasetRows: [
+      ['Control (Старий онбординг, Mobile)', '6 000', '8.4%', '14.2%', '$24.5', '—'],
+      ['Variant B (Новий онбординг, Mobile)', '6 000', '9.8%', '22.6%', '$21.0', '0.012'],
+      ['Control (Старий онбординг, Web)', '6 000', '11.2%', '9.1%', '$31.0', '—'],
+      ['Variant B (Новий онбординг, Web)', '6 000', '11.5%', '8.9%', '$31.4', '0.410']
+    ],
+    businessQuestions: [
+      'Чому на Mobile зросла первинна конверсія (8.4% → 9.8%), але різко виріс Churn (14.2% → 22.6%) та впав ARPU? Яку бізнес-метрику варто зробити головною (North Star / OEC) замість простої конверсії?',
+      'Чи варто викочувати Variant B на 100% трафіку для Web і Mobile окремо? Обґрунтуйте через p-value та статистичну потужність.',
+      'Якщо ви будуватимете ML-модель прогнозування Churn на цих даних, як уникнути Data Leakage та яку метрику (ROC-AUC / PR-AUC / F1) обрати при незбалансованому класі?'
+    ],
+    codePrompt: 'Опціонально: напишіть SQL-запит або Python/Pandas фрагмент для розрахунку 30-денного Churn Rate по сегментах (platform, variant).',
+    starterCode: `-- SQL або Python (Pandas) фрагмент для сегментного аналізу\nSELECT platform, variant,\n       COUNT(*) AS users,\n       AVG(CASE WHEN churned_30d = 1 THEN 1.0 ELSE 0.0 END) AS churn_rate\nFROM user_cohorts\nGROUP BY platform, variant;`,
+    expectedInsights: [
+      'LTV / Retention замість лише конверсії',
+      'сегментація Mobile vs Web (ефект Сімпсона)',
+      'p-value 0.41 на Web не статистично значуще',
+      'захист від Data Leakage (time-based split)',
+      'PR-AUC або F1 при дисбалансі класів'
+    ],
+    skillIds: ['ml_algorithms', 'stats_probability', 'python_data', 'sql_postgres']
+  },
+  'Backend Developer': {
+    title: 'Деградація платіжного Checkout API під піковим навантаженням (Highload Case)',
+    domain: 'FinTech Backend & PostgreSQL Performance',
+    scenario:
+      'Під час розпродажу p95 затримка ендпоінта POST /api/checkout зросла з 140 мс до 4 800 мс, а частина користувачів отримала подвійні списання після повторного натискання кнопки оплати. Проаналізуйте телеметрію та дайте архітектурні й кодові рекомендації.',
+    datasetTitle: 'Телеметрія продакшену за останні 30 хвилин піку',
+    datasetColumns: ['Компонент / Метрика', 'Норма', 'Пік', 'Деталі з логів'],
+    datasetRows: [
+      ['Node.js Event Loop Lag', '8 мс', '940 мс', 'Синхронна генерація PDF-чека у request-потоці'],
+      ['PostgreSQL orders query', '12 мс', '2 350 мс', 'Seq Scan on orders (4.2M rows) WHERE user_id = $1 AND status = $2'],
+      ['External Bank Webhook', '180 мс', '1 500 мс', 'Клієнти шлють 2-3 retry без Idempotency-Key'],
+      ['DB Pool Connections', '18 / 50', '50 / 50', 'Connection timeout errors (503)']
+    ],
+    businessQuestions: [
+      'Як усунути подвійні списання з бізнес-точки зору та на рівні REST API / транзакцій PostgreSQL?',
+      'Які конкретні кроки знімуть Event Loop Lag у Node.js та приберуть Seq Scan у PostgreSQL?',
+      'Як організувати захист від перевантаження (Rate Limiting / Backpressure / Queue) без втрати оплачених замовлень?'
+    ],
+    codePrompt: 'Опціонально: напишіть SQL для створення правильного композитного індексу або псевдокод ідемпотентного checkout-обробника.',
+    starterCode: `-- 1. Композитний індекс для PostgreSQL:\nCREATE INDEX CONCURRENTLY idx_orders_user_status ON orders (user_id, status);\n\n// 2. Ідея перевірки Idempotency-Key перед списанням:\n`,
+    expectedInsights: [
+      'Idempotency-Key + UNIQUE constraint у БД',
+      'винесення генерації PDF у фонову чергу / Worker Threads',
+      'композитний індекс (user_id, status) замість Seq Scan',
+      'транзакція ACID та контроль пулу з\'єднань',
+      'Rate Limiting та graceful degradation'
+    ],
+    skillIds: ['nodejs_backend', 'sql_postgres', 'rest_microservices']
+  },
+  'Fullstack Developer': {
+    title: 'Оптимізація аналітичного React-дашборду з 10 000 рядків і високим Bounce Rate',
+    domain: 'SaaS Product Engineering (React + Node.js)',
+    scenario:
+      'Після релізу нового фільтра таблиці замовлень бізнес зафіксував +19% відмов на мобільних пристроях: інтерфейс підвисає на 2–3 секунди при кожному вводі символу в пошук, а сервер отримує шквал зайвих запитів.',
+    datasetTitle: 'Профілювання клієнта та API під час введення пошукового запиту (8 символів)',
+    datasetColumns: ['Метрика', 'Поточне значення', 'Цільове SLA', 'Спостереження DevTools'],
+    datasetRows: [
+      ['API-запитів на 1 пошук', '8 запитів', '1–2 запити', 'Немає debounce та AbortController (race condition)'],
+      ['Ререндерів рядків таблиці', '80 000 рендерів', '< 500 рендерів', 'Індекс масиву як key + відсутній memo/virtualization'],
+      ['Largest Contentful Paint (Mobile)', '4.9 с', '< 2.2 с', 'Неоптимізовані бандли + перекриття сітки на 375px'],
+      ['Response Payload Size', '3.8 МБ JSON', '< 120 КБ', 'Віддаються всі 10 000 записів без пагінації']
+    ],
+    businessQuestions: [
+      'Які 3 зміни дадуть найбільший миттєвий ефект для користувачів на мобільних і знизять навантаження на бекенд?',
+      'Як вирішити проблему race condition, коли відповідь від старого запиту приходить пізніше за новий?',
+      'Як поєднати серверу пагінацію з плавним UI-досвідом у React та адаптивною версткою CSS Grid/Flexbox?'
+    ],
+    codePrompt: 'Опціонально: накидайте кастомний хук useDebouncedSearch з AbortController або приклад серверної пагінації.',
+    starterCode: `// Приклад debounce + AbortController для пошуку\nfunction useDebouncedValue(value, delay = 300) {\n  // TODO\n}`,
+    expectedInsights: [
+      'debounce + AbortController проти race condition',
+      'серверна пагінація / cursor pagination',
+      'унікальні key + React.memo / віртуалізація списку',
+      'адаптивна сітка CSS Grid/Flexbox для mobile',
+      'code splitting / зменшення payload'
+    ],
+    skillIds: ['react_frontend', 'typescript_js', 'css_layout', 'nodejs_backend']
+  },
+  'AI Engineer': {
+    title: 'Зниження галюцинацій та вартості корпоративного RAG-асистента юристів',
+    domain: 'Enterprise GenAI & RAG Systems',
+    scenario:
+      'Корпоративний AI-асистент відповідає на питання за 1 200 договорами, але під час пілоту юристи виявили 18% неточних посилань на пункти контрактів і високу затримку відповіді (7.5 с). Проаналізуйте результати оцінки пайплайну та запропонуйте архітектурний план покращення.',
+    datasetTitle: 'Метрики оцінювання поточного RAG-пайплайну (Eval Set = 200 запитів)',
+    datasetColumns: ['Параметр пайплайну', 'Поточна конфігурація', 'Проблема у логах'],
+    datasetRows: [
+      ['Chunking', 'Fixed 2 000 chars, overlap = 0', 'Ріже таблиці й пункти договору посеред речення'],
+      ['Retrieval', 'Top-15 Dense Vector only', 'Плутає номери договорів (точні коди не знаходяться)'],
+      ['Reranking', 'Вимкнено', 'Релевантний фрагмент часто на позиціях 8–14'],
+      ['Generation', 'temperature = 0.7, без JSON-схеми', 'Модель додумує номери статей при нестачі контексту']
+    ],
+    businessQuestions: [
+      'Чому чистий векторний пошук (Dense Embeddings) погано шукає точні номери договорів і як Hybrid Search (BM25 + Vector) + Reranker вирішують це?',
+      'Як перебудувати стратегію чанкінгу та системний промпт (Grounded Prompting + citations + temperature), щоб звести галюцинації до мінімуму?',
+      'Які автоматичні метрики якості RAG (Faithfulness, Context Recall, Answer Relevance) ви впровадите в CI-оцінку перед релізами?'
+    ],
+    codePrompt: 'Опціонально: опишіть JSON-схему структурованої відповіді з цитуванням джерел або функцію гібридного скорингу.',
+    starterCode: `// Приклад структурованого виводу RAG із обов'язковим цитуванням\nconst ragResponseSchema = {\n  answer: 'string',\n  citations: [{ docId: 'string', clause: 'string' }],\n  confidence: 'high | low | insufficient_context'\n};`,
+    expectedInsights: [
+      'Hybrid Search (BM25 + Vector) для точних номерів',
+      'семантичний chunking з overlap та збереженням заголовків',
+      'Cross-encoder Reranker (Top-20 -> Top-5)',
+      'Grounded prompting + temperature 0-0.2 + відмова при браку контексту',
+      'метрики Faithfulness / Recall@K / Groundedness'
+    ],
+    skillIds: ['rag_vector_db', 'llm_prompt_eng', 'deep_learning_nlp', 'python_data']
+  }
+};
+
+export async function generateCaseStudyWithLLM({
+  vacancy,
+  selectedSkillIds = null,
+  userSkills = [],
+  skillsCatalog = [],
+  interviewContext = ''
+}) {
+  const track = vacancy?.track || 'Data Scientist';
+  const fallbackBase = DEFAULT_CASE_STUDIES[track] || DEFAULT_CASE_STUDIES['Data Scientist'];
+  const skillsMap = new Map(skillsCatalog.map((s) => [s.id, s]));
+
+  const targetSkillIds =
+    Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0
+      ? selectedSkillIds.filter((id) => skillsMap.has(id)).slice(0, 4)
+      : (vacancy?.requiredSkills || [])
+          .map((rs) => rs.skillId)
+          .filter((id) => skillsMap.has(id))
+          .slice(0, 4);
+
+  const effectiveSkillIds = targetSkillIds.length > 0 ? targetSkillIds : fallbackBase.skillIds;
+  const cleanContext = String(interviewContext || '').trim().slice(0, 1500);
+  const model = getGeminiModel();
+
+  if (model) {
+    try {
+      const skillNames = effectiveSkillIds.map((id) => `${id} (${skillsMap.get(id)?.name || id})`).join(', ');
+      const prompt = `Ти — Lead Technical Interviewer. Створи РЕАЛІСТИЧНУ велику практичну технічну таску / бізнес-кейс (Take-Home / Case Study) для кандидата на вакансію:
+Вакансія: "${vacancy?.title || track}" (${vacancy?.seniority || 'Middle'}, компанія: ${vacancy?.company || 'Tech Company'}).
+Опис вакансії: "${vacancy?.description || ''}"
+Скіли у фокусі: ${skillNames}.
+${cleanContext ? `Контекст від рекрутера / попередніх співбесід:\n"""\n${cleanContext}\n"""\n` : ''}
+
+Завдання має включати реалістичний набір даних у вигляді компактної таблиці (4-5 рядків, 4-6 колонок: метрики, когорти, логи або приклади запитів) та 3 глибоких бізнес-інженерних питання, на які кандидат має відповісти, проаналізувавши ці дані.
+Мова: українська (терміни та код — англійською).
+
+Поверни СТРОГО JSON:
+{
+  "title": "Назва практичного кейсу",
+  "domain": "Предметна галузь",
+  "scenario": "Опис бізнес-ситуації та задачі (2-4 речення)",
+  "datasetTitle": "Назва таблиці даних",
+  "datasetColumns": ["Колонка 1", "Колонка 2", "Колонка 3", "Колонка 4"],
+  "datasetRows": [
+    ["...", "...", "...", "..."],
+    ["...", "...", "...", "..."],
+    ["...", "...", "...", "..."],
+    ["...", "...", "...", "..."]
+  ],
+  "businessQuestions": [
+    "Бізнес-питання 1...",
+    "Бізнес-питання 2...",
+    "Бізнес-питання 3..."
+  ],
+  "codePrompt": "Опціональне практичне завдання на SQL/Python/JS",
+  "starterCode": "// Стартовий шаблон коду або SQL",
+  "expectedInsights": ["Ключовий інсайт 1", "Ключовий інсайт 2", "Ключовий інсайт 3", "Ключовий інсайт 4"]
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (
+        parsed?.title &&
+        Array.isArray(parsed.datasetColumns) &&
+        Array.isArray(parsed.datasetRows) &&
+        Array.isArray(parsed.businessQuestions) &&
+        parsed.businessQuestions.length >= 2
+      ) {
+        return {
+          caseStudy: {
+            id: `case_ai_${Date.now()}`,
+            vacancyId: vacancy?.id || null,
+            vacancyTitle: vacancy?.title || track,
+            track,
+            skillIds: effectiveSkillIds,
+            title: parsed.title,
+            domain: parsed.domain || track,
+            scenario: parsed.scenario || '',
+            datasetTitle: parsed.datasetTitle || 'Вхідні дані кейсу',
+            datasetColumns: parsed.datasetColumns.slice(0, 6),
+            datasetRows: parsed.datasetRows.slice(0, 6),
+            businessQuestions: parsed.businessQuestions.slice(0, 4),
+            codePrompt: parsed.codePrompt || 'Опціонально: наведіть SQL / Python / JS фрагмент для підтвердження гіпотези.',
+            starterCode: parsed.starterCode || '',
+            expectedInsights: Array.isArray(parsed.expectedInsights) ? parsed.expectedInsights.slice(0, 6) : [],
+            isAiGenerated: true
+          },
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini case study generation fallback:', err.message);
+    }
+  }
+
+  return {
+    caseStudy: {
+      id: `case_tpl_${Date.now()}`,
+      vacancyId: vacancy?.id || null,
+      vacancyTitle: vacancy?.title || track,
+      track,
+      ...fallbackBase,
+      skillIds: effectiveSkillIds,
+      isAiGenerated: false
+    },
+    engine: 'curated-case-template'
+  };
+}
+
+/**
+ * 7. Перевірка відповідей кандидата на велику бізнес-таску (Case Study)
+ */
+export async function evaluateCaseStudySubmission({
+  caseStudy,
+  businessAnswers = [],
+  codeOrQuery = ''
+}) {
+  const joinedAnswers = (Array.isArray(businessAnswers) ? businessAnswers : [businessAnswers])
+    .map((ans, idx) => `Питання ${idx + 1}: ${String(ans || '').trim()}`)
+    .filter((line) => line.length > 12)
+    .join('\n\n');
+  const cleanCode = String(codeOrQuery || '').trim();
+  const combined = [joinedAnswers, cleanCode ? `Код / запит:\n${cleanCode}` : ''].filter(Boolean).join('\n\n');
+
+  if (!combined || combined.length < 20) {
+    return {
+      scoreRatio: 0.1,
+      businessScore: 15,
+      technicalScore: 10,
+      mentionedConcepts: [],
+      missedConcepts: caseStudy?.expectedInsights || [],
+      feedback: 'Відповідь занадто коротка. Проаналізуйте таблицю даних і дайте розгорнуті висновки хоча б на 2 бізнес-питання.',
+      engine: 'validation'
+    };
+  }
+
+  const model = getGeminiModel();
+  if (model) {
+    try {
+      const prompt = `Ти — Lead Technical Interviewer & Hiring Manager. Оціни розв'язок практичного бізнес-кейсу кандидата.
+Кейс: "${caseStudy.title}" (${caseStudy.domain})
+Сценарій: ${caseStudy.scenario}
+Дані таблиці (${caseStudy.datasetTitle}):
+Колонки: ${JSON.stringify(caseStudy.datasetColumns)}
+Рядки: ${JSON.stringify(caseStudy.datasetRows)}
+Бізнес-питання: ${JSON.stringify(caseStudy.businessQuestions)}
+Очікувані інсайти: ${JSON.stringify(caseStudy.expectedInsights || [])}
+
+Відповіді кандидата:
+"""
+${combined}
+"""
+
+Оціни окремо бізнес-мислення (businessScore 0..100), технічну глибину (technicalScore 0..100) та сумарний scoreRatio (0.0..1.0).
+Поверни СТРОГО JSON:
+{
+  "scoreRatio": 0.82,
+  "businessScore": 85,
+  "technicalScore": 79,
+  "mentionedConcepts": ["Інсайти/концепти, які кандидат влучно помітив"],
+  "missedConcepts": ["Важливі бізнес або технічні моменти, які варто додати"],
+  "feedback": "Конструктивний розбір рішення українською мовою (3-4 речення)"
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (typeof parsed.scoreRatio === 'number') {
+        return {
+          scoreRatio: Math.max(0, Math.min(1, parsed.scoreRatio)),
+          businessScore: Math.max(0, Math.min(100, Math.round(parsed.businessScore ?? parsed.scoreRatio * 100))),
+          technicalScore: Math.max(0, Math.min(100, Math.round(parsed.technicalScore ?? parsed.scoreRatio * 100))),
+          mentionedConcepts: Array.isArray(parsed.mentionedConcepts) ? parsed.mentionedConcepts : [],
+          missedConcepts: Array.isArray(parsed.missedConcepts) ? parsed.missedConcepts : [],
+          feedback: parsed.feedback || 'Рішення проаналізовано.',
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini case study eval fallback:', err.message);
+    }
+  }
+
+  // Fallback оцінювання за покриттям ключових інсайтів та повнотою бізнес-аргументації
+  const lower = combined.toLowerCase();
+  const insights = caseStudy?.expectedInsights || [];
+  const mentioned = [];
+  const missed = [];
+
+  for (const ins of insights) {
+    const words = ins
+      .toLowerCase()
+      .split(/[\s/(),\-–]+/)
+      .filter((w) => w.length > 3);
+    const matched = words.some((w) => lower.includes(w));
+    if (matched) mentioned.push(ins);
+    else missed.push(ins);
+  }
+
+  const coverage = insights.length > 0 ? mentioned.length / insights.length : 0.65;
+  const depthBonus = combined.length > 260 ? 0.22 : combined.length > 130 ? 0.14 : 0.05;
+  const codeBonus = cleanCode.length > 35 ? 0.08 : 0;
+  const scoreRatio = Math.min(0.98, Number((coverage * 0.72 + depthBonus + codeBonus).toFixed(2)));
+  const businessScore = Math.min(100, Math.round(scoreRatio * 100 + 3));
+  const technicalScore = Math.min(100, Math.round((scoreRatio - 0.03 + codeBonus) * 100));
+
+  return {
+    scoreRatio,
+    businessScore,
+    technicalScore,
+    mentionedConcepts: mentioned,
+    missedConcepts: missed,
+    feedback:
+      scoreRatio >= 0.75
+        ? `Сильний аналітичний розбір кейсу! Ви поєднали дані з бізнес-висновками та закрили ключові аспекти (${mentioned.join(', ') || 'структурний аналіз'}).`
+        : `Хороший старт, але на реальному захисті тех. таски варто глибше розкрити: ${missed.slice(0, 3).join(', ')}.`,
+    engine: 'hybrid-semantic'
+  };
+}
+
+/**
+ * 8. Підготовче досьє співбесіди (за менторським 4-кроковим процесом):
+ * - Автозаповнення профілю компанії та інтерв'юера через Gemini із суворою забороною вигадування (null / N/A якщо невідомо!)
+ * - Генерація 3-4 можливих проєктів команди, на які наймають
+ * - Аналіз пасток по резюме/прогалинах + Read AI нотатках та 3-5 варіантів самопрезентації
+ */
+function normalizeNullableField(val) {
+  if (val === null || val === undefined) return null;
+  const str = String(val).trim();
+  if (!str || /^(null|n\/a|none|unknown|невідомо|немає даних|-|—)$/i.test(str)) {
+    return null;
+  }
+  return str;
+}
+
+export async function generateInterviewDossierWithLLM({
+  vacancy,
+  user,
+  userSkills = [],
+  companyName = '',
+  interviewerInfo = '',
+  previousInterviewNotes = ''
+}) {
+  const effectiveCompany = String(companyName || vacancy?.company || '').trim();
+  const effectiveInterviewer = String(interviewerInfo || '').trim();
+  const cleanNotes = String(previousInterviewNotes || '').trim().slice(0, 3500);
+  const track = vacancy?.track || user?.targetRole || 'Software Engineering';
+
+  const verifiedList = userSkills
+    .filter((s) => s.effectiveStatus === 'verified')
+    .map((s) => `${s.skillName} (${s.effectiveMasteryScore}%)`);
+  const claimedOrGapList = userSkills
+    .filter((s) => s.effectiveStatus !== 'verified')
+    .map((s) => `${s.skillName} (${s.effectiveMasteryScore}%, прогалини: ${(s.knowledgeGaps || []).join(', ') || 'не перевірено'})`);
+
+  const model = getGeminiModel();
+  if (model) {
+    try {
+      const prompt = `Ти — досвідчений ментор і технічний інтерв’юер, який готує кандидата до технічної співбесіди на основі конкретної вакансії, профілю/резюме кандидата та інсайтів із попереднього скрінінгу (включно зі звітом Read AI).
+
+ВХІДНІ ДАНІ:
+- Компанія: "${effectiveCompany || 'Не вказано'}"
+- Вакансія: "${vacancy?.title || track}" (${vacancy?.seniority || user?.seniority || 'Middle'}, трек: ${track}, English: ${vacancy?.englishLevel || 'B2'})
+- Опис вакансії: "${vacancy?.description || ''}"
+- Інформація про інтерв'юера (якщо відома): "${effectiveInterviewer || 'Не вказано'}"
+- Профіль/резюме кандидата: ${user?.name || 'Кандидат'}, ${user?.seniority || 'Junior/Middle'}, біо: "${user?.bio || 'Не заповнено'}"
+- Верифіковані скіли: ${verifiedList.join('; ') || 'поки немає'}
+- Заявлені скіли та прогалини: ${claimedOrGapList.join('; ') || 'поки немає'}
+- Нотатки з попередніх співбесід / Read AI:
+"""
+${cleanNotes || 'Немає додаткових нотаток'}
+"""
+
+КРИТИЧНЕ ПРАВИЛО ЩОДО ПОЛЯ companyProfile (ЗАБОРОНА ГАЛЮЦИНАЦІЙ):
+- Якщо компанія "${effectiveCompany}" реальна і ти справді знаєш перевірені факти про неї з відкритих джерел — заповни відповідні поля коротко й по суті українською.
+- Якщо компанія вигадана, маловідома, або ти НЕ впевнений у конкретному факті (особливо щодо конкретної особи інтерв'юера чи відгуків!) — КАТЕГОРИЧНО НЕ ВИГАДУЙ! Поверни строго null у цьому полі, щоб кандидат побачив "N/A" і за потреби вписав вручну.
+- Якщо частину інформації вже вказав сам кандидат в описі вакансії або нотатках — можеш спиратися на неї.
+
+Поверни СТРОГО JSON за схемою:
+{
+  "companyProfile": {
+    "companyOverview": "Чим займається компанія або null якщо невідомо",
+    "domain": "Галузь / домен або null якщо невідомо",
+    "techStackAndCulture": "Стек та інженерна культура або null якщо невідомо",
+    "typicalInterviewFormat": "Типовий формат співбесід у компанії або null якщо невідомо",
+    "interviewerSpecialization": "Посада/спеціалізація інтерв'юера або null якщо невідомо",
+    "openSourceInsights": "Перевірені інсайти з відкритих джерел/відгуків або null якщо невідомо"
+  },
+  "possibleProjects": [
+    {
+      "id": "proj_1",
+      "title": "Реалістична назва проєкту команди (1)",
+      "businessGoal": "Головна бізнес-ціль проєкту (1 речення)",
+      "stackOrData": "Технології або типи даних проєкту",
+      "mainChallenge": "Ключовий інженерний виклик, про який питатимуть на співбесіді"
+    }
+  ],
+  "priorityTopics": ["Тема 1", "Тема 2", "Тема 3", "Тема 4", "Тема 5"],
+  "pitchOptions": [
+    "Варіант 1 формулювання презентації досвіду кандидата саме під цю посаду...",
+    "Варіант 2...",
+    "Варіант 3..."
+  ],
+  "trapQuestions": [
+    "Прискіпливе питання-пастка по резюме/прогалинах/Read AI 1...",
+    "Питання-пастка 2...",
+    "Питання-пастка 3..."
+  ]
+}
+У possibleProjects згенеруй рівно 3–4 реалістичні проєкти, на які ця команда може шукати спеціаліста.`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+
+      if (parsed && Array.isArray(parsed.possibleProjects) && parsed.possibleProjects.length > 0) {
+        const cp = parsed.companyProfile || {};
+        return {
+          dossier: {
+            companyName: effectiveCompany,
+            companyProfile: {
+              companyOverview: normalizeNullableField(cp.companyOverview),
+              domain: normalizeNullableField(cp.domain),
+              techStackAndCulture: normalizeNullableField(cp.techStackAndCulture),
+              typicalInterviewFormat: normalizeNullableField(cp.typicalInterviewFormat),
+              interviewerSpecialization: normalizeNullableField(cp.interviewerSpecialization),
+              openSourceInsights: normalizeNullableField(cp.openSourceInsights)
+            },
+            possibleProjects: parsed.possibleProjects.slice(0, 4).map((p, i) => ({
+              id: p.id || `proj_${i + 1}`,
+              title: String(p.title || `Проєкт ${i + 1}`),
+              businessGoal: String(p.businessGoal || ''),
+              stackOrData: String(p.stackOrData || track),
+              mainChallenge: String(p.mainChallenge || '')
+            })),
+            priorityTopics: Array.isArray(parsed.priorityTopics) ? parsed.priorityTopics.slice(0, 6) : [],
+            pitchOptions: Array.isArray(parsed.pitchOptions) ? parsed.pitchOptions.slice(0, 5) : [],
+            trapQuestions: Array.isArray(parsed.trapQuestions) ? parsed.trapQuestions.slice(0, 5) : []
+          },
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini interview dossier fallback:', err.message);
+    }
+  }
+
+  // Чесний fallback без вигадування фактів про компанію (невідомі поля = null -> "N/A" в інтерфейсі!)
+  const fallbackProjectsByTrack = {
+    'Data Scientist': [
+      {
+        id: 'proj_ds_1',
+        title: 'Система прогнозування відтоку клієнтів (Churn & LTV)',
+        businessGoal: 'Знизити щомісячний відтік платних користувачів завдяки ранньому скорингу ризику.',
+        stackOrData: 'Python, Pandas, LightGBM/XGBoost, SQL, когортні транзакційні дані',
+        mainChallenge: 'Дисбаланс класів (<5% churn), ризик Data Leakage та інтерпретація фіч для бізнесу (SHAP).'
+      },
+      {
+        id: 'proj_ds_2',
+        title: 'Платформа A/B-експериментів та продуктової аналітики',
+        businessGoal: 'Прискорити перевірку продуктових гіпотез і виключити хибнопозитивні релізи.',
+        stackOrData: 'Статистика, Байєсівські / часті тести, SQL-вітрини, CUPED',
+        mainChallenge: 'Коректний розрахунок MDE, проблема підглядання (peeking) та сегментація трафіку.'
+      },
+      {
+        id: 'proj_ds_3',
+        title: 'Антифрод-скоринг фінансових операцій у реальному часі',
+        businessGoal: 'Виявляти підозрілі транзакції з мінімальною кількістю помилкових блокувань клієнтів.',
+        stackOrData: 'Python, Scikit-Learn, потокові фічі, Precision-Recall оптимізація',
+        mainChallenge: 'Баланс між False Positives і втратами від шахрайства при жорсткому SLA < 100 мс.'
+      }
+    ],
+    'Backend Developer': [
+      {
+        id: 'proj_be_1',
+        title: 'Платіжний шлюз та ідемпотентний Checkout API',
+        businessGoal: 'Забезпечити безвідмовну обробку фінансових транзакцій без дублювання списань.',
+        stackOrData: 'Node.js, PostgreSQL (ACID), Redis, Idempotency-Key',
+        mainChallenge: 'Конкурентні транзакції, блокування рядків та захист від перевантаження (Rate Limiting).'
+      },
+      {
+        id: 'proj_be_2',
+        title: 'Асинхронний сервіс обробки подій і нотифікацій',
+        businessGoal: 'Розвантажити основний API шляхом винесення важких задач у фонові воркери.',
+        stackOrData: 'Node.js Streams/Workers, черги повідомлень, Webhook retries',
+        mainChallenge: 'Неблокуючий Event Loop, гарантії доставки at-least-once та Dead Letter Queue.'
+      },
+      {
+        id: 'proj_be_3',
+        title: 'Оптимізація високонавантаженого аналітичного API',
+        businessGoal: 'Скоротити p95 затримку складних звітних запитів у 5 разів.',
+        stackOrData: 'PostgreSQL EXPLAIN ANALYZE, композитні індекси, Redis кешування',
+        mainChallenge: 'Усунення проблеми N+1, інвалідація кешу та масштабування пулу з\'єднань.'
+      }
+    ],
+    'Fullstack Developer': [
+      {
+        id: 'proj_fs_1',
+        title: 'Інтерактивний SaaS-кабінет аналітики в реальному часі',
+        businessGoal: 'Дати бізнес-користувачам швидкі фільтри, звіти та адаптивний інтерфейс на всіх екранах.',
+        stackOrData: 'React 18, TypeScript, CSS Grid/Flexbox, Node.js REST API',
+        mainChallenge: 'Оптимізація ререндерів великих таблиць, debounce + AbortController та mobile UX.'
+      },
+      {
+        id: 'proj_fs_2',
+        title: 'Конструктор робочих процесів та ролей (RBAC)',
+        businessGoal: 'Автоматизувати погодження документів із гнучкими правами доступу.',
+        stackOrData: 'React Hooks, JWT/RBAC middleware, Express, PostgreSQL',
+        mainChallenge: 'Синхронізація клієнтського й серверного стану, безпечна авторизація та валідація форм.'
+      },
+      {
+        id: 'proj_fs_3',
+        title: 'Клієнтський портал із генерацією PDF-звітів та інтеграціями',
+        businessGoal: 'Надати клієнтам самообслуговування та експорт звітів без звернення в підтримку.',
+        stackOrData: 'React SPA, REST API інтеграції, @media print, оптимізація бандлу',
+        mainChallenge: 'Кросбраузерна стабільність, зменшення часу завантаження та обробка помилок зовнішніх API.'
+      }
+    ],
+    'AI Engineer': [
+      {
+        id: 'proj_ai_1',
+        title: 'Корпоративний RAG-копілот по базі внутрішніх документів',
+        businessGoal: 'Скоротити час пошуку відповідей у регламентах із точним цитуванням джерел.',
+        stackOrData: 'Gemini / LLM API, Vector DB (pgvector), Hybrid Search, Reranker',
+        mainChallenge: 'Боротьба з галюцинаціями, оптимальний chunking/overlap та оцінка Faithfulness.'
+      },
+      {
+        id: 'proj_ai_2',
+        title: 'Мультиагентний екстрактор структурованих даних (JSON Pipelines)',
+        businessGoal: 'Автоматично перетворювати довільні заявки, резюме й документи у валідний JSON.',
+        stackOrData: 'LLM Structured Outputs, JSON Schema, Python/Node.js, fallback-валідація',
+        mainChallenge: 'Детермінованість відповідей (temperature), контроль вартості токенів та обробка edge cases.'
+      },
+      {
+        id: 'proj_ai_3',
+        title: 'Голосовий AI-асистент із розпізнаванням доменної термінології',
+        businessGoal: 'Автоматизувати первинний скринінг і підтримку клієнтів у голосовому форматі.',
+        stackOrData: 'STT/TTS, мультимодальний Gemini Audio, низьколатентний стримінг',
+        mainChallenge: 'Точність розпізнавання технічних термінів, мінімізація затримки відповіді та контроль контексту.'
+      }
+    ]
+  };
+
+  const projects = fallbackProjectsByTrack[track] || fallbackProjectsByTrack['Fullstack Developer'];
+  const weakTopics = userSkills
+    .filter((s) => s.effectiveStatus !== 'verified')
+    .slice(0, 3)
+    .map((s) => s.skillName);
+
+  return {
+    dossier: {
+      companyName: effectiveCompany,
+      // Чесні null (відображаються як N/A в UI — нічого не вигадуємо без достовірних даних!)
+      companyProfile: {
+        companyOverview: null,
+        domain: vacancy?.track ? `${vacancy.track} (за описом вакансії)` : null,
+        techStackAndCulture: null,
+        typicalInterviewFormat: cleanNotes
+          ? 'Вказано у ваших нотатках із попереднього етапу — перевірте й уточніть нижче'
+          : null,
+        interviewerSpecialization: effectiveInterviewer || null,
+        openSourceInsights: null
+      },
+      possibleProjects: projects,
+      priorityTopics: [
+        ...(vacancy?.requiredSkills || []).map((rs) => rs.name).slice(0, 4),
+        'Практичний кейс та захист архітектурних компромісів'
+      ],
+      pitchOptions: [
+        `Фокус на результатах: «Я спеціалізуюсь на ${track} (${user?.seniority || 'Junior/Middle'}), маю практично підтверджені навички у ${verifiedList.slice(0, 2).join(', ') || track} і зосереджуюсь на вимірюваному впливі рішень на бізнес-метрики».`,
+        `Фокус на проєкті: «У своєму профільному проєкті я проєктувала клієнт-серверну архітектуру, алгоритми обробки даних та інтеграцію LLM — готова детальніше розібрати технічні компроміси й уроки».`,
+        `Фокус на ролі «${vacancy?.title || track}»: «Мене зацікавили саме задачі вашої команди у напрямі ${projects[0].title}, бо вони перетинаються з моїм досвідом і дозволяють швидко принести користь».`
+      ],
+      trapQuestions: [
+        weakTopics.length > 0
+          ? `У вашому профілі скіли (${weakTopics.join(', ')}) ще не верифіковані вище 75% — інтерв'юер може дати прискіпливе практичне питання саме на їхні edge cases.`
+          : 'Інтерв\'юер може попросити пояснити вибір конкретної архітектури або метрики «з нуля» без посилання на готові бібліотеки.',
+        cleanNotes
+          ? 'З огляду на ваші нотатки з попередньої співбесіди, будьте готові до уточнюючих питань саме по зазначених рекрутером акцентах.'
+          : 'Будьте готові відповісти: «Який найскладніший баг або невдале рішення було у вашому останньому проєкті та як ви його виправили?»',
+        `У контексті проєкту «${projects[0].title}»: як ви виміряєте успіх рішення у продакшені та що робитимете при деградації якості даних / навантаження?`
+      ]
+    },
+    engine: 'honest-fallback-na'
+  };
 }

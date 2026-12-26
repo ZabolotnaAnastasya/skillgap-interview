@@ -22,47 +22,162 @@ function getGeminiMeetModel() {
   }
 }
 
-export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalog = [], questions = [] }) {
+export async function generateProjectMeetQuestions({
+  vacancy,
+  selectedProject = null,
+  interviewContext = null,
+  skillsCatalog = [],
+  language = 'uk'
+}) {
+  const model = getGeminiMeetModel();
+  if (!model || (!selectedProject && !interviewContext?.previousInterviewNotes && !interviewContext?.companyOverview)) {
+    return [];
+  }
+
+  const isEn = language === 'en';
+  const reqSkills = (vacancy?.requiredSkills || []).slice(0, 4);
+  const allowedSkillIds = new Set(
+    reqSkills.map((rs) => rs.skillId).filter((id) => skillsCatalog.some((s) => s.id === id))
+  );
+  const fallbackSkillId = [...allowedSkillIds][0] || skillsCatalog[0]?.id || 'nodejs_backend';
+
+  try {
+    const contextLines = [
+      selectedProject
+        ? `Обраний проєкт команди: "${selectedProject.title}" — Бізнес-ціль: ${selectedProject.businessGoal}. Стек/дані: ${selectedProject.stackOrData}. Виклик: ${selectedProject.mainChallenge}`
+        : '',
+      interviewContext?.companyOverview ? `Про компанію: ${interviewContext.companyOverview}` : '',
+      interviewContext?.domain ? `Домен: ${interviewContext.domain}` : '',
+      interviewContext?.interviewerSpecialization
+        ? `Спеціалізація інтерв'юера: ${interviewContext.interviewerSpecialization}`
+        : '',
+      interviewContext?.previousInterviewNotes
+        ? `Нотатки з попередньої співбесіди / Read AI (ОБОВ'ЯЗКОВО інтегруй у питання!):\n${interviewContext.previousInterviewNotes.slice(0, 2000)}`
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const skillsText = reqSkills
+      .map((rs) => `- ${rs.skillId}: ${rs.name}`)
+      .join('\n');
+
+    const prompt = `Ти — досвідчений технічний інтерв'юер. Склади реалістичний план із 4 питань для імітованої голосової співбесіди на вакансію "${vacancy?.title || 'IT Engineer'}" (${vacancy?.seniority || 'Middle'}).
+${isEn ? 'All prompts and titles MUST be in natural professional English.' : 'Усі формулювання українською мовою (терміни/код англійською).'}
+
+КОНТЕКСТ СПІВБЕСІДИ:
+${contextLines}
+
+Доступні skillId (використовуй тільки їх):
+${skillsText || `- ${fallbackSkillId}`}
+
+Вимоги до 4 кроків:
+- Крок 1 (type: "theory"): питання про досвід/архітектуру саме в контексті обраного проєкту та нотаток із попереднього етапу.
+- Крок 2 (type: "coding"): ПРОСТИЙ практичний Live Coding на 5–10 хвилин у домені обраного проєкту (невеличка функція або SQL-запит із коротким starterCode!).
+- Крок 3 (type: "theory"): глибоке кейсове / «пасткове» питання по проєкту або слабкій темі.
+- Крок 4 (type: "theory"): продуктово-інженерне питання (метрики, тестування, edge cases у проєкті).
+
+Поверни СТРОГО JSON:
+{
+  "plan": [
+    {
+      "skillId": "${fallbackSkillId}",
+      "type": "theory | coding",
+      "title": "Коротка назва",
+      "subtopic": "Підтема",
+      "prompt": "Чітке питання інтерв'юера",
+      "hint": "Коротка підказка",
+      "starterCode": "Для coding — короткий шаблон (3-6 рядків), для theory — порожній рядок",
+      "expectedConcepts": ["Концепт 1", "Концепт 2", "Концепт 3"],
+      "referenceSolution": "Короткий еталон"
+    }
+  ]
+}`;
+
+    const response = await model.generateContent(prompt);
+    const parsed = JSON.parse(response.response.text());
+    if (Array.isArray(parsed?.plan) && parsed.plan.length >= 2) {
+      return parsed.plan.slice(0, 4).map((item, idx) => {
+        const sid = allowedSkillIds.has(item.skillId) ? item.skillId : fallbackSkillId;
+        const skillMeta = skillsCatalog.find((s) => s.id === sid);
+        return {
+          questionId: `q_meet_proj_${Date.now()}_${idx}`,
+          type: item.type === 'coding' ? 'coding' : 'theory',
+          skillId: sid,
+          skillName: skillMeta?.name || sid,
+          title: String(item.title || `Етап ${idx + 1}`),
+          prompt: String(item.prompt || ''),
+          hint: String(item.hint || 'Спирайтеся на практичні компроміси обраного проєкту.'),
+          subtopic: String(item.subtopic || selectedProject?.title || 'Проєктне інтерв’ю'),
+          starterCode: item.type === 'coding' ? String(item.starterCode || '// Реалізуйте просте рішення тут\n') : '',
+          expectedConcepts: Array.isArray(item.expectedConcepts) ? item.expectedConcepts : ['аргументація', 'edge cases'],
+          referenceSolution: String(item.referenceSolution || '')
+        };
+      });
+    }
+  } catch (err) {
+    console.warn('Gemini project meet plan fallback:', err.message);
+  }
+  return [];
+}
+
+export function createMeetSession({
+  user,
+  vacancy,
+  language = 'uk',
+  skillsCatalog = [],
+  questions = [],
+  interviewContext = null,
+  selectedProject = null,
+  customPlan = []
+}) {
   const isEn = language === 'en';
   const reqSkillIds = (vacancy?.requiredSkills || []).map((s) => s.skillId);
 
-  // Формуємо план 4 питань під обрану вакансію: 1 теорія -> 1 практичне техзавдання (пошарений екран!) -> решта
-  const vacancyQuestions = questions.filter((q) => reqSkillIds.includes(q.skillId));
-  const theoryPool = vacancyQuestions.filter((q) => q.type === 'theory');
-  const codingPool = vacancyQuestions.filter((q) => q.type === 'coding');
-  const fallbackCoding = questions.filter((q) => q.type === 'coding');
-  const testPool = vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test');
+  let plan = [];
+  if (Array.isArray(customPlan) && customPlan.length > 0) {
+    plan = customPlan;
+  } else {
+    // Формуємо план 4 питань під обрану вакансію: 1 теорія -> 1 простий лайв-кодинг (пошарений екран!) -> решта
+    const vacancyQuestions = questions.filter((q) => reqSkillIds.includes(q.skillId));
+    const theoryPool = vacancyQuestions.filter((q) => q.type === 'theory');
+    const codingPool = vacancyQuestions.filter((q) => q.type === 'coding');
+    const fallbackCoding = questions.filter((q) => q.type === 'coding');
+    const testPool = vacancyQuestions.filter((q) => q.type === 'test' || q.type === 'english_test');
 
-  const preferredOrder = [
-    ...(theoryPool.slice(0, 1)),
-    ...(codingPool.length > 0 ? codingPool.slice(0, 1) : fallbackCoding.slice(0, 1)),
-    ...(theoryPool.slice(1)),
-    ...(codingPool.slice(1)),
-    ...testPool
-  ];
+    const preferredOrder = [
+      ...(theoryPool.slice(0, 1)),
+      ...(codingPool.length > 0 ? codingPool.slice(0, 1) : fallbackCoding.slice(0, 1)),
+      ...(theoryPool.slice(1)),
+      ...(codingPool.slice(1)),
+      ...testPool
+    ];
 
-  // Залишаємо унікальні питання (максимум 4 кроки на один комфортний міт)
-  const seenIds = new Set();
-  const plan = [];
-  for (const q of preferredOrder) {
-    if (!seenIds.has(q.id)) {
-      seenIds.add(q.id);
-      const skillMeta = skillsCatalog.find((s) => s.id === q.skillId);
-      plan.push({
-        questionId: q.id,
-        type: q.type || 'theory',
-        skillId: q.skillId,
-        skillName: skillMeta?.name || q.skillId,
-        title: q.title,
-        prompt: q.prompt,
-        hint: q.hint,
-        subtopic: q.subtopic,
-        starterCode: q.starterCode || '',
-        expectedConcepts: q.expectedConcepts || [],
-        referenceSolution: q.referenceSolution || ''
-      });
+    const seenIds = new Set();
+    for (const q of preferredOrder) {
+      if (!seenIds.has(q.id)) {
+        seenIds.add(q.id);
+        const skillMeta = skillsCatalog.find((s) => s.id === q.skillId);
+        plan.push({
+          questionId: q.id,
+          type: q.type || 'theory',
+          skillId: q.skillId,
+          skillName: skillMeta?.name || q.skillId,
+          title: q.title,
+          prompt: selectedProject
+            ? isEn
+              ? `In the context of our project "${selectedProject.title}": ${q.prompt}`
+              : `У контексті нашого проєкту «${selectedProject.title}»: ${q.prompt}`
+            : q.prompt,
+          hint: q.hint,
+          subtopic: q.subtopic,
+          starterCode: q.starterCode || '',
+          expectedConcepts: q.expectedConcepts || [],
+          referenceSolution: q.referenceSolution || ''
+        });
+      }
+      if (plan.length >= 4) break;
     }
-    if (plan.length >= 4) break;
   }
 
   // Якщо раптом у вакансії мало питань, добираємо з загальної бази
@@ -85,13 +200,26 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
 
   const firstItem = plan[0];
   const candidateFirstName = (user?.name || 'Кандидате').split(' ')[0];
-  const recruiterName = isEn ? 'Elena (Tech Recruiter)' : 'Олена (Tech Recruiter)';
-  const companyName = vacancy?.company || 'SkyPrep Tech';
+  const interviewerSpec = interviewContext?.interviewerSpecialization;
+  const recruiterName = interviewerSpec
+    ? isEn
+      ? `Elena (${interviewerSpec})`
+      : `Олена (${interviewerSpec})`
+    : isEn
+    ? 'Elena (Tech Interviewer)'
+    : 'Олена (Технічний інтерв’юер)';
+  const companyName = interviewContext?.companyName || vacancy?.company || 'SkyPrep Tech';
   const roleTitle = vacancy?.title || user?.targetRole || 'Software Engineer';
 
+  const projectIntro = selectedProject
+    ? isEn
+      ? ` Specifically, we're interviewing for our "${selectedProject.title}" initiative.`
+      : ` Ми підбираємо спеціаліста саме на наш проєкт «${selectedProject.title}».`
+    : '';
+
   const greetingText = isEn
-    ? `Hi ${candidateFirstName}! I'm Elena, Technical Recruiter at ${companyName}. Great to meet you! Today we'll have a friendly technical chat for the ${roleTitle} role. Let's start with ${firstItem.skillName}: ${firstItem.prompt}`
-    : `Привіт, ${candidateFirstName}! Я Олена, технічний рекрутер компанії ${companyName}. Рада знайомству! Проведемо комфортну технічну розмову на позицію «${roleTitle}». Почнемо зі скіла «${firstItem.skillName}»: ${firstItem.prompt}`;
+    ? `Hi ${candidateFirstName}! I'm ${recruiterName} at ${companyName}. Great to meet you! Today we'll have a structured technical interview for the ${roleTitle} role.${projectIntro} Let's start with ${firstItem.skillName}: ${firstItem.prompt}`
+    : `Привіт, ${candidateFirstName}! Я ${recruiterName} компанії ${companyName}. Рада знайомству! Проведемо структуровану технічну співбесіду на позицію «${roleTitle}».${projectIntro} Почнемо зі скіла «${firstItem.skillName}»: ${firstItem.prompt}`;
 
   const session = {
     id: `meet_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -100,6 +228,8 @@ export function createMeetSession({ user, vacancy, language = 'uk', skillsCatalo
     vacancyTitle: roleTitle,
     company: companyName,
     recruiterName,
+    selectedProject: selectedProject || null,
+    interviewContext: interviewContext || null,
     language: isEn ? 'en' : 'uk',
     plan,
     currentStepIndex: 0,
@@ -146,9 +276,23 @@ export async function processMeetTurn({
         ? 'Respond strictly in natural, friendly professional English.'
         : 'Відповідай виключно природною, доброзичливою українською мовою (технічні терміни можна залишати англійською).';
 
+      const extraContextBlock = [
+        session.selectedProject
+          ? `Simulated Team Project: "${session.selectedProject.title}" (${session.selectedProject.businessGoal}; Challenge: ${session.selectedProject.mainChallenge})`
+          : '',
+        session.interviewContext?.companyOverview
+          ? `Company Profile: ${session.interviewContext.companyOverview}`
+          : '',
+        session.interviewContext?.previousInterviewNotes
+          ? `Insights from previous screening / Read AI report: ${session.interviewContext.previousInterviewNotes.slice(0, 1200)}`
+          : ''
+      ]
+        .filter(Boolean)
+        .join('\n');
+
       const promptText = `You are ${session.recruiterName} conducting a live voice technical interview for "${session.vacancyTitle}" at ${session.company}.
 ${langInstruction}
-
+${extraContextBlock ? `\nInterview Context:\n${extraContextBlock}\n` : ''}
 Current topic: "${currentItem.title}" (Type: ${currentItem.type}, Skill: ${currentItem.skillName}, Subtopic: ${currentItem.subtopic})
 Current question asked: "${currentItem.prompt}"
 Expected engineering concepts: ${JSON.stringify(currentItem.expectedConcepts)}

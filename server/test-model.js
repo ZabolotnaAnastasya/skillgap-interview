@@ -8,7 +8,10 @@ import {
 import {
   parseVacancyWithLLM,
   evaluateCandidateAnswer,
-  generateVacancyQuestionsWithLLM
+  generateVacancyQuestionsWithLLM,
+  generateCaseStudyWithLLM,
+  evaluateCaseStudySubmission,
+  generateInterviewDossierWithLLM
 } from './services/geminiService.js';
 import {
   hashPassword,
@@ -174,6 +177,48 @@ for (const gq of genResult.questions) {
 }
 console.log(
   `✅ Тест 9 пройдено: On-the-spot генерація створила ${genResult.questions.length} унікальних питань (${genResult.engine})`
+);
+
+// Тест 10: Велика практична бізнес-таска (Case Study) — генерація з таблицею даних та оцінювання
+const caseGen = await generateCaseStudyWithLLM({
+  vacancy: SEED_VACANCIES[2], // Data Scientist
+  selectedSkillIds: ['ml_algorithms', 'stats_probability', 'sql_postgres'],
+  userSkills: [],
+  skillsCatalog: SEED_SKILLS
+});
+assert.ok(caseGen.caseStudy.datasetRows.length >= 3, 'Кейс має містити таблицю з даними (>=3 рядки)');
+assert.ok(caseGen.caseStudy.businessQuestions.length >= 2, 'Кейс має містити бізнес-питання');
+const caseEval = await evaluateCaseStudySubmission({
+  caseStudy: caseGen.caseStudy,
+  businessAnswers: [
+    'На Mobile виріс Churn, тому варто орієнтуватись на LTV та Retention замість лише конверсії, сегментуючи Mobile vs Web.',
+    'На Web p-value 0.41 не статистично значуще, а для ML-моделі варто зробити time-based split проти Data Leakage та обрати PR-AUC.'
+  ],
+  codeOrQuery: 'SELECT platform, variant, AVG(churned_30d) FROM user_cohorts GROUP BY 1, 2;'
+});
+assert.ok(caseEval.scoreRatio >= 0.6, 'Розгорнута бізнес-відповідь має отримати scoreRatio >= 0.6');
+console.log(
+  `✅ Тест 10 пройдено: Бізнес-кейс DS працює (Business=${caseEval.businessScore}%, Tech=${caseEval.technicalScore}%)`
+);
+
+// Тест 11: Підготовче досьє співбесіди (можливі проєкти + чесний null/N/A для невідомої компанії)
+const dossierRes = await generateInterviewDossierWithLLM({
+  vacancy: SEED_VACANCIES[2],
+  user: SEED_USERS[0],
+  userSkills: [],
+  companyName: 'UnknownStealthStartup_XYZ_999',
+  previousInterviewNotes: 'Рекрутер сказав що буде акцент на A/B тестах і бізнес-метриках'
+});
+assert.ok(dossierRes.dossier.possibleProjects.length >= 3, 'Досьє має згенерувати >=3 можливі проєкти компанії');
+assert.ok(dossierRes.dossier.trapQuestions.length >= 2, 'Досьє має містити питання-пастки');
+assert.ok(dossierRes.dossier.pitchOptions.length >= 3, 'Досьє має містити варіанти самопрезентації');
+assert.equal(
+  dossierRes.dossier.companyProfile.openSourceInsights,
+  null,
+  'Для невідомої компанії невідомі факти мають залишатись null (N/A), без галюцинацій'
+);
+console.log(
+  `✅ Тест 11 пройдено: Досьє згенерувало ${dossierRes.dossier.possibleProjects.length} проєкти, невідомі поля чесно = null (N/A)`
 );
 
 console.log('🎉 Усі тести системи успішно пройдено!');
