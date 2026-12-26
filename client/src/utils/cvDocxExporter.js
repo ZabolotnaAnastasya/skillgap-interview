@@ -47,6 +47,15 @@ export function normalizeSkillCapitalization(name) {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+/**
+ * Форматує URL для охайного текстового відображення у PDF та Word (без зайвого https://www.)
+ */
+export function formatDisplayUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/+$/, '');
+}
+
 // ============================================================================
 // Мінімалістичний спеціфікаційний ZIP-пакувальник (STORE / method 0 + CRC32)
 // ============================================================================
@@ -265,15 +274,30 @@ export function buildCvDocxBytes({
   }
 
   const contactItems = [
+    cvState.location ? cvState.location : '',
     cvState.email ? `Email: ${cvState.email}` : '',
-    cvState.englishLevel ? `English: ${cvState.englishLevel}` : '',
-    cvState.githubUrl ? `GitHub: ${cvState.githubUrl}` : '',
-    cvState.linkedinUrl ? `LinkedIn: ${cvState.linkedinUrl}` : ''
+    cvState.phoneOrTelegram ? `Contact: ${cvState.phoneOrTelegram}` : '',
+    cvState.workFormat ? cvState.workFormat : ''
   ].filter(Boolean);
 
   if (contactItems.length > 0) {
     blocks.push(
       wParagraph(wRun(contactItems.join('   |   '), { size: 19, color: '475569' }), {
+        spaceBefore: 0,
+        spaceAfter: 50
+      })
+    );
+  }
+
+  const linkItems = [
+    cvState.githubUrl ? `GitHub: ${formatDisplayUrl(cvState.githubUrl)}` : '',
+    cvState.linkedinUrl ? `LinkedIn: ${formatDisplayUrl(cvState.linkedinUrl)}` : '',
+    cvState.portfolioUrl ? `Portfolio: ${formatDisplayUrl(cvState.portfolioUrl)}` : ''
+  ].filter(Boolean);
+
+  if (linkItems.length > 0) {
+    blocks.push(
+      wParagraph(wRun(linkItems.join('   |   '), { size: 19, color: '0369A1' }), {
         spaceBefore: 0,
         spaceAfter: 140
       })
@@ -327,31 +351,89 @@ export function buildCvDocxBytes({
     }
   }
 
-  // EDUCATION & CERTIFICATIONS
-  const enabledEdu = (cvState.educationItems || []).filter((item) => item.enabled !== false);
-  if (cvState.sections.education && enabledEdu.length > 0) {
-    blocks.push(wSectionTitle('Education & Certifications'));
-    for (const ed of enabledEdu) {
-      blocks.push(wBullet(ed.text, keywords));
+  // PET PROJECTS & DEMOS (посилання текстом + стек технологій!)
+  const enabledPetProjects = (cvState.petProjects || []).filter((p) => p.enabled !== false && p.title);
+  if (cvState.sections.petProjects && enabledPetProjects.length > 0) {
+    blocks.push(wSectionTitle('Pet Projects & Live Demos'));
+    for (const proj of enabledPetProjects) {
+      blocks.push(
+        wParagraph(wRun(proj.title, { bold: true, size: 22, color: '0F172A' }), {
+          spaceBefore: 140,
+          spaceAfter: 40
+        })
+      );
+      if (proj.description) {
+        blocks.push(wKeywordParagraph(proj.description, keywords, { spaceBefore: 10, spaceAfter: 50 }));
+      }
+      if (proj.techStack) {
+        blocks.push(
+          wParagraph(
+            wRun('Tech stack: ', { bold: true, size: 20, color: '0369A1' }) +
+              splitTextWithBoldKeywords(proj.techStack, keywords)
+                .map((p) => wRun(p.text, { bold: p.bold, size: 20, color: '334155' }))
+                .join(''),
+            { spaceBefore: 10, spaceAfter: 40 }
+          )
+        );
+      }
+      const projLinks = [
+        proj.repoUrl ? `Repo: ${formatDisplayUrl(proj.repoUrl)}` : '',
+        proj.demoUrl ? `Demo: ${formatDisplayUrl(proj.demoUrl)}` : ''
+      ].filter(Boolean);
+      if (projLinks.length > 0) {
+        blocks.push(
+          wParagraph(wRun(projLinks.join('   |   '), { size: 19, color: '0369A1' }), {
+            spaceBefore: 10,
+            spaceAfter: 110
+          })
+        );
+      }
     }
   }
 
-  // PUBLICATIONS & CONFERENCES (компактний блок, посилання тільки якщо є)
-  const enabledPubs = (cvState.publications || []).filter((item) => item.enabled !== false);
+  // EDUCATION & CERTIFICATIONS
+  const enabledEdu = (cvState.educationItems || []).filter((item) => item.enabled !== false && item.text);
+  if (cvState.sections.education && enabledEdu.length > 0) {
+    blocks.push(wSectionTitle('Education & Certifications'));
+    for (const ed of enabledEdu) {
+      const edLine = ed.link ? `${ed.text} (${formatDisplayUrl(ed.link)})` : ed.text;
+      blocks.push(wBullet(edLine, keywords));
+    }
+  }
+
+  // LANGUAGES (Мови з рівнем володіння)
+  const enabledLanguages = (cvState.languages || []).filter((l) => l.enabled !== false && l.name);
+  if (cvState.sections.languages && enabledLanguages.length > 0) {
+    blocks.push(wSectionTitle('Languages'));
+    const langLine = enabledLanguages.map((l) => `${l.name} — ${l.level}`).join('   •   ');
+    blocks.push(wParagraph(wRun(langLine, { size: 21, color: '1E293B' }), { spaceBefore: 30, spaceAfter: 100 }));
+  }
+
+  // PUBLICATIONS & CONFERENCES (компактний блок, посилання текстом якщо є)
+  const enabledPubs = (cvState.publications || []).filter((item) => item.enabled !== false && item.title);
   if (cvState.sections.publications && enabledPubs.length > 0) {
     blocks.push(wSectionTitle('Publications & Conferences'));
     for (const pub of enabledPubs) {
-      const line = pub.link ? `${pub.title} (${pub.link})` : pub.title;
+      const line = pub.link ? `${pub.title} — ${formatDisplayUrl(pub.link)}` : pub.title;
       blocks.push(wBullet(line, keywords));
     }
   }
 
   // ACHIEVEMENTS (стислий блок)
-  const enabledAch = (cvState.achievements || []).filter((item) => item.enabled !== false);
+  const enabledAch = (cvState.achievements || []).filter((item) => item.enabled !== false && item.text);
   if (cvState.sections.achievements && enabledAch.length > 0) {
     blocks.push(wSectionTitle('Achievements'));
     for (const ach of enabledAch) {
       blocks.push(wBullet(ach.text, keywords));
+    }
+  }
+
+  // VOLUNTEERING / COMMUNITY (опціонально, як у LinkedIn)
+  const enabledVol = (cvState.volunteering || []).filter((v) => v.enabled !== false && v.text);
+  if (cvState.sections.volunteering && enabledVol.length > 0) {
+    blocks.push(wSectionTitle('Volunteering & Community'));
+    for (const v of enabledVol) {
+      blocks.push(wBullet(v.text, keywords));
     }
   }
 
@@ -490,7 +572,7 @@ export function buildCvDocxBytes({
     ${blocks.join('\n    ')}
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="960" w:header="450" w:footer="450" w:gutter="0"/>
+      <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="450" w:footer="450" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;

@@ -1704,7 +1704,15 @@ body.theme-dark {
   max-width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
+  padding: 20px 24px;
+}
+
+.cv-plain-url {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--sky-800);
+  word-break: break-all;
 }
 
 .cv-header-flex {
@@ -1770,7 +1778,7 @@ body.theme-dark {
 @media print {
   @page {
     size: A4;
-    margin: 14mm 15mm;
+    margin: 18mm 18mm 18mm 20mm;
   }
   .sky-parallax-stage,
   .top-navbar,
@@ -1791,14 +1799,18 @@ body.theme-dark {
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
-    padding: 0 !important;
+    padding: 4mm 2mm !important;
     margin: 0 0 12px !important;
     border-radius: 0 !important;
+  }
+  .cv-single-column-sheet {
+    padding: 2mm 2mm !important;
+    gap: 16px !important;
   }
   .cv-print-page-break {
     break-before: page !important;
     page-break-before: always !important;
-    padding-top: 4px !important;
+    padding-top: 4mm !important;
   }
   .skill-flag-card {
     break-inside: avoid;
