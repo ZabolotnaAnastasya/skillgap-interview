@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import SkillSelectorChips from '../components/SkillSelectorChips.jsx';
 import { apiFetch } from '../services/api.js';
 
 const NOTES_STORAGE_KEY = 'skyprep_interview_notes';
@@ -365,57 +366,22 @@ export default function InterviewTrainerPage({
           </div>
         </div>
 
-        {/* Інтерактивні чіпси скілів (додати / прибрати перед генерацією) */}
+        {/* Інтерактивні чіпси скілів + додавання власних скілів перед генерацією */}
         {showSkillPicker && (
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '12px',
-              border: '1px dashed var(--sky-300)',
-              marginBottom: '14px'
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '8px',
-                marginBottom: '8px'
-              }}
-            >
-              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--heading-color)' }}>
-                Оберіть скіли, за якими AI згенерує питання або бізнес-кейс (клік — додати/прибрати):
-              </span>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                onClick={() =>
-                  setCustomSkillIds((activeVacancy?.requiredSkills || []).map((rs) => rs.skillId))
-                }
-              >
-                ↺ Скинути до вакансії
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-              {skillsCatalog.map((sk) => {
-                const active = customSkillIds.includes(sk.id);
-                return (
-                  <button
-                    key={sk.id}
-                    type="button"
-                    className={active ? 'btn-primary' : 'btn-secondary'}
-                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
-                    onClick={() => toggleCustomSkill(sk.id)}
-                  >
-                    {active ? '✓ ' : '+ '}
-                    {sk.name}
-                  </button>
-                );
-              })}
-            </div>
+          <div style={{ marginBottom: '14px' }}>
+            <SkillSelectorChips
+              skillsCatalog={skillsCatalog}
+              selectedSkillIds={customSkillIds}
+              onToggleSkill={toggleCustomSkill}
+              onResetToVacancy={() =>
+                setCustomSkillIds((activeVacancy?.requiredSkills || []).map((rs) => rs.skillId))
+              }
+              onRefresh={onRefresh}
+              onSkillAdded={(newId) =>
+                setCustomSkillIds((prev) => (prev.includes(newId) ? prev : [...prev, newId]))
+              }
+              label="Оберіть або додайте свої скіли для генерації тестів / бізнес-кейсу:"
+            />
           </div>
         )}
 

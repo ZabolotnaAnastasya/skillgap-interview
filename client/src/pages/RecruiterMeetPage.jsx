@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
+import SkillSelectorChips from '../components/SkillSelectorChips.jsx';
 import RecruiterAvatar from '../components/RecruiterAvatar.jsx';
 import { apiFetch } from '../services/api.js';
 
@@ -87,13 +88,27 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [isGeneratingDossier, setIsGeneratingDossier] = useState(false);
   const [dossierError, setDossierError] = useState(null);
   const [showStrategyBox, setShowStrategyBox] = useState(true);
+  const [showInterviewSkillPicker, setShowInterviewSkillPicker] = useState(false);
+  const [selectedSkillIds, setSelectedSkillIds] = useState(() =>
+    (activeVacancyObj?.requiredSkills || []).map((rs) => rs.skillId)
+  );
 
   useEffect(() => {
     const vac = vacancies.find((v) => v.id === selectedVacancyId);
     if (vac?.company) {
       setCompanyName(vac.company);
     }
+    const reqIds = (vac?.requiredSkills || []).map((rs) => rs.skillId);
+    if (reqIds.length > 0) {
+      setSelectedSkillIds(reqIds);
+    }
   }, [selectedVacancyId]);
+
+  const toggleInterviewSkill = (skillId) => {
+    setSelectedSkillIds((prev) =>
+      prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId]
+    );
+  };
 
   const handleNotesChange = (val) => {
     setPreviousInterviewNotes(val);
@@ -113,6 +128,64 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const selectedProject =
     (dossier?.possibleProjects || []).find((p) => p.id === selectedProjectId) || null;
 
+  const buildLocalFallbackDossier = () => {
+    const vac = activeVacancyObj;
+    const track = vac?.track || user?.targetRole || 'Fullstack Developer';
+    const focusNames =
+      selectedSkillIds.length > 0
+        ? selectedSkillIds.map((id) => skillsCatalog.find((s) => s.id === id)?.name || id)
+        : (vac?.requiredSkills || []).map((rs) => rs.name);
+
+    const sampleProjects = [
+      {
+        id: 'local_proj_1',
+        title: `Ключовий продуктовий проєкт (${track})`,
+        businessGoal: `Підвищення якості та масштабування основної платформи ${companyName || vac?.company || 'компанії'}.`,
+        stackOrData: focusNames.slice(0, 4).join(', ') || track,
+        mainChallenge: 'Баланс між точністю/швидкодією рішення, якістю даних і бізнес-метриками.'
+      },
+      {
+        id: 'local_proj_2',
+        title: `Оптимізація та автоматизація процесів (${track})`,
+        businessGoal: 'Зменшення затримок та ручної роботи команди завдяки надійній інженерній архітектурі.',
+        stackOrData: focusNames.slice(0, 3).join(', ') || track,
+        mainChallenge: 'Проєктування відмовостійкої системи, тестування граничних кейсів (edge cases).'
+      },
+      {
+        id: 'local_proj_3',
+        title: `Аналітичний / R&D напрям команди`,
+        businessGoal: 'Перевірка нових гіпотез і швидка доставка вимірюваної цінності для бізнесу.',
+        stackOrData: focusNames.join(', ') || track,
+        mainChallenge: 'Обґрунтування технічних компромісів перед стейкхолдерами.'
+      }
+    ];
+
+    return {
+      companyName,
+      engine: 'client-fallback-na',
+      companyProfile: {
+        companyOverview: null,
+        domain: vac?.track ? `${vac.track} (за описом вакансії)` : null,
+        techStackAndCulture: null,
+        typicalInterviewFormat: previousInterviewNotes ? 'Зазначено у ваших нотатках вище' : null,
+        interviewerSpecialization: interviewerInfo || null,
+        openSourceInsights: null
+      },
+      possibleProjects: sampleProjects,
+      priorityTopics: focusNames.slice(0, 5),
+      pitchOptions: [
+        `Розкажіть про 1–2 найсильніших проєкти у стеку ${focusNames.slice(0, 3).join(', ') || track} за формулою «Контекст → Рішення → Вимірюваний результат».`,
+        `Пов’яжіть свій досвід напряму із задачами позиції «${vac?.title || track}» та поясніть, як швидко вийдете на продуктивність.`
+      ],
+      trapQuestions: [
+        `Який найбільш неочевидний edge case траплявся у роботі з ${focusNames[0] || track} і як ви його діагностували?`,
+        previousInterviewNotes
+          ? 'Готуйтеся до поглиблених питань саме по акцентах із ваших нотаток попереднього етапу.'
+          : 'Як ви вимірюєте бізнес-ефект свого технічного рішення у продакшені?'
+      ]
+    };
+  };
+
   const handleGenerateDossier = async () => {
     setIsGeneratingDossier(true);
     setDossierError(null);
@@ -123,7 +196,8 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
           vacancyId: selectedVacancyId,
           companyName,
           interviewerInfo,
-          previousInterviewNotes
+          previousInterviewNotes,
+          selectedSkillIds: selectedSkillIds.length > 0 ? selectedSkillIds : null
         })
       });
       const d = data.dossier;
@@ -136,11 +210,20 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         setSelectedProjectId(d.possibleProjects[0].id);
       }
     } catch (err) {
-      setDossierError(
-        err.status === 404
-          ? 'Бекенд ще оновлюється після деплою функції досьє — спробуйте ще раз через 1 хвилину.'
-          : err.message || 'Не вдалося згенерувати досьє компанії.'
-      );
+      if (err.status === 404 || !err.status) {
+        const localDossier = buildLocalFallbackDossier();
+        setDossier(localDossier);
+        setCompanyProfile({
+          ...EMPTY_COMPANY_PROFILE,
+          ...localDossier.companyProfile
+        });
+        setSelectedProjectId(localDossier.possibleProjects[0].id);
+        setDossierError(
+          'Бекенд ще оновлюється після деплою — показано локальний шаблон досьє з N/A (повне Gemini-автозаповнення запрацює одразу після завершення деплою Render).'
+        );
+      } else {
+        setDossierError(err.message || 'Не вдалося згенерувати досьє компанії.');
+      }
     } finally {
       setIsGeneratingDossier(false);
     }
@@ -556,7 +639,10 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       vacancies.find((v) => v.id === selectedVacancyId) ||
       vacancies.find((v) => v.track === user?.targetRole) ||
       vacancies[0];
-    const reqIds = (vac?.requiredSkills || []).map((s) => s.skillId);
+    const reqIds =
+      selectedSkillIds.length > 0
+        ? selectedSkillIds
+        : (vac?.requiredSkills || []).map((s) => s.skillId);
     const vacQ = questions.filter((q) => reqIds.includes(q.skillId));
     const theoryPool = vacQ.filter((q) => q.type === 'theory');
     const codingPool = vacQ.filter((q) => q.type === 'coding');
@@ -675,6 +761,7 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
           vacancyId: selectedVacancyId,
           language,
           selectedProject,
+          selectedSkillIds: selectedSkillIds.length > 0 ? selectedSkillIds : null,
           interviewContext: {
             companyName,
             ...companyProfile,
@@ -1195,6 +1282,33 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                 value={previousInterviewNotes}
                 onChange={(e) => handleNotesChange(e.target.value)}
               />
+            </div>
+
+            {/* Вибір і додавання власних скілів у фокус співбесіди */}
+            <div style={{ marginBottom: '14px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '0.8rem', marginBottom: showInterviewSkillPicker ? '10px' : 0 }}
+                onClick={() => setShowInterviewSkillPicker((v) => !v)}
+              >
+                🎛️ Скіли для співбесіди ({selectedSkillIds.length}) — додати / прибрати {showInterviewSkillPicker ? '▲' : '▼'}
+              </button>
+              {showInterviewSkillPicker && (
+                <SkillSelectorChips
+                  skillsCatalog={skillsCatalog}
+                  selectedSkillIds={selectedSkillIds}
+                  onToggleSkill={toggleInterviewSkill}
+                  onResetToVacancy={() =>
+                    setSelectedSkillIds((activeVacancyObj?.requiredSkills || []).map((rs) => rs.skillId))
+                  }
+                  onRefresh={onRefresh}
+                  onSkillAdded={(newId) =>
+                    setSelectedSkillIds((prev) => (prev.includes(newId) ? prev : [...prev, newId]))
+                  }
+                  label="Оберіть або додайте власні скіли, по яких інтерв’юер генеруватиме питання на співбесіді:"
+                />
+              )}
             </div>
 
             {dossierError && (
