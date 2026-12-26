@@ -1585,6 +1585,11 @@ body.theme-dark {
     border-radius: 18px;
   }
 
+  .cv-single-column-sheet {
+    padding: 16px 14px;
+    gap: 16px;
+  }
+
   .grid-2,
   .grid-3,
   .meet-stage-grid,
@@ -1696,15 +1701,112 @@ body.theme-dark {
   }
 }
 
+/* ==========================================================================
+   6.8. Одноколонкове CV та 4-сторінкова структура друку (PDF / Word)
+   ========================================================================== */
+.cv-single-column-sheet {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 36px 44px;
+}
+
+.cv-plain-url {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--sky-800);
+  word-break: break-all;
+}
+
+.cv-cert-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cv-section-keep-together {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.cv-header-flex {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 2px solid var(--sky-500);
+  padding-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.cv-avatar-photo {
+  width: 88px;
+  height: 88px;
+  border-radius: 16px;
+  object-fit: cover;
+  border: 2px solid var(--sky-400);
+  flex-shrink: 0;
+}
+
+.cv-section-block {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cv-section-heading {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sky-700);
+  border-bottom: 1px solid var(--sky-200);
+  padding-bottom: 4px;
+}
+
+.cv-exp-entry {
+  padding: 10px 0 14px;
+  border-bottom: 1px dashed var(--sky-200);
+}
+
+.cv-exp-entry:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.cv-verify-code-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--sky-100);
+  color: var(--sky-900);
+  border: 1px solid var(--sky-300);
+}
+
 @media print {
+  @page {
+    size: A4;
+    margin: 20mm 18mm 20mm 20mm;
+  }
   .sky-parallax-stage,
   .top-navbar,
   .no-print {
     display: none !important;
   }
-  body {
+  body,
+  html,
+  .app-shell {
     background: #ffffff !important;
-    color: #000000 !important;
+    color: #0f172a !important;
+    line-height: 1.5 !important;
   }
   .main-container {
     max-width: 100%;
@@ -1712,7 +1814,36 @@ body.theme-dark {
   }
   .glass-card {
     box-shadow: none !important;
-    border: 1px solid #cbd5e1 !important;
+    border: none !important;
     background: #ffffff !important;
+    padding: 6mm 8mm !important;
+    margin: 0 0 10px !important;
+    border-radius: 0 !important;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .cv-single-column-sheet {
+    padding: 4mm 4mm !important;
+    gap: 18px !important;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .cv-header-flex,
+  .cv-exp-entry,
+  .cv-section-keep-together,
+  .cv-cert-card-wrap,
+  .skill-flag-card,
+  table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .cv-section-heading {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .cv-print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+    padding: 6mm 8mm !important;
   }
 }

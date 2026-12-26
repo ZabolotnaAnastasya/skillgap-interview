@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   seniority TEXT NOT NULL DEFAULT 'Junior',
   english_level TEXT NOT NULL DEFAULT 'B1',
   bio TEXT DEFAULT '',
+  cv_profile JSONB DEFAULT '{}'::jsonb,
   simulated_days_offset INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

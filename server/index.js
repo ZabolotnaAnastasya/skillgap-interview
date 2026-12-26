@@ -29,6 +29,7 @@ import {
   evaluateCandidateAnswer,
   extractSkillsFromBio,
   generateCandidateCV,
+  generateCvSummaryWithLLM,
   generateVacancyQuestionsWithLLM,
   generateCaseStudyWithLLM,
   evaluateCaseStudySubmission,
@@ -38,7 +39,8 @@ import {
   hashPassword,
   verifyPassword,
   signToken,
-  requireAuth
+  requireAuth,
+  generateSkillVerificationCode
 } from './services/authService.js';
 import {
   createMeetSession,
@@ -98,7 +100,21 @@ function getEvaluatedUserSkills(userId) {
 
   return db.userSkills
     .filter((us) => us.userId === user.id)
-    .map((us) => evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset));
+    .map((us) => {
+      const evaluated = evaluateSkillWithForgetting(us, skillsMap.get(us.skillId), daysOffset);
+      const verificationCode =
+        evaluated.effectiveStatus === 'verified' || evaluated.effectiveStatus === 'needs_reverification'
+          ? generateSkillVerificationCode({
+              userId: user.id,
+              skillId: us.skillId,
+              lastVerifiedAt: us.lastVerifiedAt || ''
+            })
+          : null;
+      return {
+        ...evaluated,
+        verificationCode
+      };
+    });
 }
 
 function getUserWeeklyHistory(userId) {
@@ -210,6 +226,7 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
       seniority: user.seniority,
       englishLevel: user.englishLevel,
       bio: user.bio,
+      cvProfile: user.cvProfile || null,
       simulatedDaysOffset: user.simulatedDaysOffset || 0
     },
     dbMode: dbStatus.mode,
@@ -223,7 +240,10 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
     weeklyHistory,
     questions: db.questions,
     cvData,
-    interviewHistory: db.interviewSessions.filter((s) => s.userId === user.id).slice(-10).reverse()
+    interviewHistory: db.interviewSessions
+      .filter((s) => s.userId === user.id && s.mode !== 'cv_profile_snapshot')
+      .slice(-10)
+      .reverse()
   };
 }
 
@@ -250,6 +270,57 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/public/catalog', (_req, res) => {
   res.json(buildPublicCatalogPayload());
+});
+
+// Публічна перевірка справжності підтвердженого скіла за унікальним кодом SKY-XXXX-XXXX
+app.get('/api/verify/:code', (req, res) => {
+  const normalizedCode = String(req.params.code || '').trim().toUpperCase();
+  if (!normalizedCode) {
+    return res.status(400).json({ valid: false, error: 'Вкажіть код перевірки (напр., SKY-XXXX-XXXX).' });
+  }
+
+  const skillsMap = getSkillsMap();
+  for (const user of db.users) {
+    const userSkillsList = db.userSkills.filter((us) => us.userId === user.id);
+    for (const us of userSkillsList) {
+      if (!us.lastVerifiedAt && us.status !== 'verified') continue;
+      const code = generateSkillVerificationCode({
+        userId: user.id,
+        skillId: us.skillId,
+        lastVerifiedAt: us.lastVerifiedAt || ''
+      });
+      if (code === normalizedCode) {
+        const evaluated = evaluateSkillWithForgetting(
+          us,
+          skillsMap.get(us.skillId),
+          user.simulatedDaysOffset || 0
+        );
+        return res.json({
+          valid: true,
+          code,
+          candidateName: user.name,
+          targetRole: user.targetRole,
+          skillName: evaluated.skillName,
+          category: evaluated.category,
+          masteryScore: evaluated.effectiveMasteryScore,
+          status: evaluated.effectiveStatus,
+          verifiedAt: us.lastVerifiedAt,
+          seasonConfirmations: us.seasonConfirmations || 0,
+          passedStages: {
+            test: Boolean(us.passedTest),
+            theory: Boolean(us.passedTheory),
+            coding: Boolean(us.passedCoding)
+          }
+        });
+      }
+    }
+  }
+
+  return res.status(404).json({
+    valid: false,
+    code: normalizedCode,
+    error: 'Код перевірки не знайдено у реєстрі підтверджених компетенцій SkyPrep.'
+  });
 });
 
 app.post('/api/auth/login', (req, res) => {
@@ -423,6 +494,52 @@ app.put('/api/profile', requireAuth, async (req, res) => {
         ? `З вашого опису додано скіли у статус «Заявлено»: ${newlyExtractedSkills.join(', ')}`
         : null
   });
+});
+
+// Збереження повного CV-профілю користувача (включно з адаптаціями під конкретні вакансії) у БД / Supabase
+app.put('/api/cv/profile', requireAuth, async (req, res) => {
+  const { cvProfile, vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+  if (!cvProfile || typeof cvProfile !== 'object') {
+    return res.status(400).json({ error: 'Передайте коректний об’єкт cvProfile.' });
+  }
+
+  user.cvProfile = {
+    ...cvProfile,
+    updatedAt: new Date().toISOString()
+  };
+  await syncUserToSupabase(user);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json({
+    ...buildBootstrapPayload(user.id, vacancyId),
+    savedAt: user.cvProfile.updatedAt
+  });
+});
+
+// Автоматична генерація Summary по всіх заповнених полях CV + обраній вакансії
+app.post('/api/cv/generate-summary', requireAuth, async (req, res) => {
+  const { cvDraft = {}, vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const targetVacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+  const verifiedSkills = getEvaluatedUserSkills(user.id).filter(
+    (s) => s.effectiveStatus === 'verified'
+  );
+
+  const result = await generateCvSummaryWithLLM({
+    user,
+    targetVacancy,
+    cvDraft,
+    verifiedSkills
+  });
+
+  res.json(result);
 });
 
 app.post('/api/skills/claim', requireAuth, async (req, res) => {

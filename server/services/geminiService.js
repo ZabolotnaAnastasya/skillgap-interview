@@ -512,11 +512,43 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
 
   recommendations.push({
     type: 'structure',
-    title: 'Формула опису досягнень (Action Verb + Tech Skill + Measurable Impact)',
-    detail: 'Замість переліку обов’язків використовуйте вимірювані результати: наприклад, «Розробила RAG-пайплайн та LLM-парсер вакансій зі структурованим JSON-виходом, що підвищило точність підбору питань до 92%».'
+    title: 'Одноколонкове CV, тайтл під іменем та активний GitHub',
+    detail:
+      'Використовуйте одноколонкову структуру без перевантаження: додайте під ім’ям точний тайтл (напр., «AI/ML Engineer Intern | Data Science Student»), активне посилання на GitHub (pet-проєкти, ноутбуки) та замініть «Personal Statements» на короткий «Summary».'
+  });
+
+  recommendations.push({
+    type: 'structure',
+    title: 'Action-oriented досвід, охайні Hard/Soft Skills та сертифікати',
+    detail:
+      'У Hard Skills дотримуйтесь єдиного регістру (з великої літери) і прибирайте загальні фрази на кшталт «Strong foundation in math». Soft Skills подавайте у форматі «Компетенція — її практичне підтвердження», публікації скоротіть до ключових із посиланням, а сертифікати профільних курсів обов’язково винесіть у блок Education & Certifications.'
   });
 
   const roleTitle = targetVacancy ? targetVacancy.title : `${user.seniority} ${user.targetRole}`;
+
+  // Ключові слова обраної вакансії для автоматичного жирного виділення в CV
+  const vacancyKeywords = [
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name),
+    ...(targetVacancy?.requiredSkills || [])
+      .map((rs) => rs.name.split(/[&,(]/)[0].trim())
+      .filter((w) => w.length >= 2),
+    targetVacancy?.track,
+    'Python',
+    'SQL',
+    'PostgreSQL',
+    'Node.js',
+    'React',
+    'TypeScript',
+    'Machine Learning',
+    'RAG',
+    'LLM',
+    'Pandas',
+    'A/B',
+    'REST API',
+    'Docker'
+  ].filter(Boolean);
+
+  const uniqueKeywords = [...new Set(vacancyKeywords)];
 
   const generatedCv = {
     fullName: user.name,
@@ -524,16 +556,28 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
     targetHeadline: roleTitle,
     englishLevel: user.englishLevel,
     matchScoreWithTarget: matchAnalysis ? matchAnalysis.currentMatchScore : null,
+    vacancyKeywords: uniqueKeywords,
     summary:
       user.bio ||
-      `Вмотивований фахівець напрямку ${user.targetRole} (${user.seniority}) із практично верифікованими знаннями у ключових технологіях стеку та рівнем англійської ${user.englishLevel}.`,
+      `Results-oriented ${roleTitle} (${user.seniority}) with hands-on verified experience in ${
+        verifiedSkills
+          .slice(0, 3)
+          .map((s) => s.skillName)
+          .join(', ') || user.targetRole
+      }. Experienced in building data-driven and web engineering solutions, with English level ${
+        user.englishLevel
+      } and proven readiness for commercial team projects.`,
     verifiedCompetencies: verifiedSkills.map((s) => ({
+      skillId: s.skillId,
       name: s.skillName,
       category: s.category,
       score: s.effectiveMasteryScore,
+      verificationCode: s.verificationCode || null,
+      lastVerifiedAt: s.lastVerifiedAt || null,
       badge: `Підтверджено на тех. співбесіді (${s.effectiveMasteryScore}%)`
     })),
     inProgressCompetencies: [...needsReverifySkills, ...claimedSkills].map((s) => ({
+      skillId: s.skillId,
       name: s.skillName,
       category: s.category,
       score: s.effectiveMasteryScore,
@@ -544,13 +588,32 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
     })),
     suggestedProjectsSection: [
       {
-        title: `Профільний проєкт напрямку ${user.targetRole}`,
-        techStack: verifiedSkills.slice(0, 4).map((s) => s.skillName).join(' • ') || 'Node.js • React • SQL • AI API',
+        title: `${roleTitle} — Профільний інженерний проєкт`,
+        period: '2025 – Present',
+        techStack:
+          verifiedSkills
+            .slice(0, 5)
+            .map((s) => s.skillName)
+            .join(', ') || 'Python, SQL, Node.js, React, LLM API',
         bullets: [
-          'Проєктування клієнт-серверної архітектури та реляційної бази даних із дотриманням принципів чистого коду.',
-          'Реалізація алгоритмічної обробки даних, автоматизованої перевірки гіпотез та інтеграції із зовнішніми REST / LLM API.',
-          'Оптимізація швидкодії запитів та покриття ключової бізнес-логіки функціональними тестами.'
+          'Developed end-to-end client-server architecture and relational PostgreSQL schema with clean modular code.',
+          'Implemented algorithmic data processing, vacancy parsing pipelines, and automated verification of engineering hypotheses.',
+          'Optimized query latency and covered critical business logic with automated unit and functional tests.'
         ]
+      }
+    ],
+    defaultSoftSkills: [
+      {
+        name: 'Collaboration & Teamwork',
+        proof: 'Effective collaboration across cross-functional engineering and product teams'
+      },
+      {
+        name: 'Adaptability & Flexibility',
+        proof: 'Ability to adjust quickly to changing technical priorities and business requirements'
+      },
+      {
+        name: 'Resilience & Composure',
+        proof: 'Ability to stay focused and productive under tight deadlines and technical interview pressure'
       }
     ]
   };
@@ -558,6 +621,105 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
   return {
     recommendations,
     generatedCv
+  };
+}
+
+/**
+ * 4.5. Автоматична генерація Summary для CV на основі всіх заповнених полів користувача та обраної вакансії
+ */
+export async function generateCvSummaryWithLLM({
+  user,
+  targetVacancy = null,
+  cvDraft = {},
+  verifiedSkills = []
+}) {
+  const headline = cvDraft.headline || targetVacancy?.title || `${user?.seniority || 'Junior'} ${user?.targetRole || 'Engineer'}`;
+  const hardSkills = (cvDraft.includedHardSkills || []).slice(0, 10);
+  const enabledExp = (cvDraft.experienceItems || []).filter((e) => e.enabled !== false);
+  const enabledProjects = (cvDraft.petProjects || []).filter((p) => p.enabled !== false);
+  const enabledEdu = (cvDraft.educationItems || []).filter((e) => e.enabled !== false && e.text);
+  const enabledLangs = (cvDraft.languages || []).filter((l) => l.enabled !== false && l.name);
+  const enabledPubs = (cvDraft.publications || []).filter((p) => p.enabled !== false && p.title);
+  const enabledAch = (cvDraft.achievements || []).filter((a) => a.enabled !== false && a.text);
+
+  const model = getGeminiModel();
+  if (model) {
+    try {
+      const prompt = `Ти — Senior Tech Recruiter (як у TechMagic / продуктових ІТ-компаніях).
+Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію.
+
+ЗАПОВНЕНІ ПОЛЯ КАНДИДАТА:
+- Тайтл: "${headline}"
+- Локація / формат: "${cvDraft.location || 'Не вказано'}"
+- Цільова вакансія: "${targetVacancy?.title || user?.targetRole || ''}" (${targetVacancy?.track || ''}, ${targetVacancy?.seniority || ''})
+- Опис вакансії: "${targetVacancy?.description || ''}"
+- Обрані Hard Skills: ${hardSkills.join(', ') || 'не вказано'}
+- Верифіковані скіли на SkyPrep: ${verifiedSkills.map((s) => `${s.skillName} (${s.effectiveMasteryScore}%)`).join(', ') || 'немає'}
+- Досвід: ${enabledExp.map((e) => `${e.roleTitle} (${e.period}) — ${e.techStack}; ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
+- Pet-проєкти та демо: ${enabledProjects.map((p) => `${p.title} [${p.techStack}]: ${p.description}`).join(' | ') || 'не вказано'}
+- Освіта та сертифікати: ${enabledEdu.map((e) => e.text).join('; ') || 'не вказано'}
+- Мови: ${enabledLangs.map((l) => `${l.name} (${l.level})`).join(', ') || `English (${user?.englishLevel || 'B2'})`}
+- Публікації / Досягнення: ${[...enabledPubs.map((p) => p.title), ...enabledAch.map((a) => a.text)].join('; ') || 'немає'}
+
+Вимоги:
+- Пиши професійною англійською мовою (стандарт міжнародного ІТ-резюме), якщо поля переважно англійською або технічні; якщо кандидат заповнив досвід українською — можна сформулювати англійською з точними ключовими словами вакансії.
+- НЕ вигадуй досвід, якого немає у вхідних полях.
+- Природно включи ключові технології з Hard Skills, досвіду та пет-проєктів.
+
+Поверни СТРОГО JSON:
+{
+  "summary": "Готовий текст Summary (3-4 речення)"
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (parsed?.summary && String(parsed.summary).trim().length > 30) {
+        return {
+          summary: String(parsed.summary).trim(),
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini CV summary fallback:', err.message);
+    }
+  }
+
+  // Адаптивний шаблонний генератор строго по заповнених полях користувача
+  const eduHint = enabledEdu[0]?.text ? ` (${enabledEdu[0].text.split('—')[0].trim()})` : '';
+  const skillsStr =
+    hardSkills.slice(0, 6).join(', ') ||
+    verifiedSkills.slice(0, 4).map((s) => s.skillName).join(', ') ||
+    user?.targetRole ||
+    'Software Engineering';
+  const expPart =
+    enabledExp.length > 0
+      ? ` Practical background as ${enabledExp[0].roleTitle.split('|')[0].trim()} using ${enabledExp[0].techStack || skillsStr}.`
+      : '';
+  const projPart =
+    enabledProjects.length > 0
+      ? ` Built hands-on projects including ${enabledProjects
+          .slice(0, 2)
+          .map((p) => `"${p.title}"`)
+          .join(' and ')} (${enabledProjects[0].techStack || skillsStr}).`
+      : '';
+  const pubPart =
+    enabledPubs.length > 0
+      ? ' Backed by research experience and scientific publications.'
+      : enabledAch.length > 0
+      ? ` Recognized through ${enabledAch[0].text}.`
+      : '';
+  const langStr =
+    enabledLangs.length > 0
+      ? enabledLangs.map((l) => `${l.name} (${l.level})`).join(', ')
+      : `English (${user?.englishLevel || 'B2'})`;
+
+  const generated = `${headline}${eduHint} focused on ${
+    targetVacancy?.title || user?.targetRole || 'engineering'
+  } roles. Skilled in ${skillsStr}.${expPart}${projPart}${pubPart} Languages: ${langStr}.`;
+
+  return {
+    summary: generated.replace(/\s+/g, ' ').trim(),
+    engine: 'field-composer-fallback'
   };
 }
 

@@ -445,7 +445,11 @@ function AppContent() {
                 isAuthenticated={isAuthenticated}
                 reason="Увійдіть або зареєструйтеся, щоб згенерувати CV та звіт підтверджених скілів."
               >
-                <CvAndReportsPage appData={appData} />
+                <CvAndReportsPage
+                  appData={appData}
+                  onRefresh={setAppData}
+                  onSelectVacancy={handleSelectVacancy}
+                />
               </ProtectedRoute>
             }
           />
