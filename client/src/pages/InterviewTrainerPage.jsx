@@ -45,7 +45,9 @@ export default function InterviewTrainerPage({
   const [caseError, setCaseError] = useState(null);
 
   const savedInterviewNotes =
-    typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : '';
+    activeVacancy?.userNotes ||
+    activeVacancy?.interviewDossier?.userNotes ||
+    (typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : '');
 
   // Синхронізуємо стартовий набір скілів при зміні активної вакансії
   useEffect(() => {

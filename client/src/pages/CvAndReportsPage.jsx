@@ -743,7 +743,10 @@ export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }
           <div className="inline-action-row" style={{ gap: '8px' }}>
             {targetVacancy?.isCustom && (
               <span className="status-pill verified" style={{ fontSize: '0.74rem' }}>
-                🔒 Приватна вакансія
+                🔒 Приватна
+                {targetVacancy.userNotes || targetVacancy.interviewDossier?.companyProfile?.companyOverview
+                  ? ' • 📎 з фактами'
+                  : ''}
               </span>
             )}
             <button
