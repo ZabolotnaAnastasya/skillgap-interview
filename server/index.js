@@ -29,6 +29,7 @@ import {
   evaluateCandidateAnswer,
   extractSkillsFromBio,
   generateCandidateCV,
+  generateCvSummaryWithLLM,
   generateVacancyQuestionsWithLLM,
   generateCaseStudyWithLLM,
   evaluateCaseStudySubmission,
@@ -225,6 +226,7 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
       seniority: user.seniority,
       englishLevel: user.englishLevel,
       bio: user.bio,
+      cvProfile: user.cvProfile || null,
       simulatedDaysOffset: user.simulatedDaysOffset || 0
     },
     dbMode: dbStatus.mode,
@@ -238,7 +240,10 @@ function buildBootstrapPayload(userId, activeVacancyId = null) {
     weeklyHistory,
     questions: db.questions,
     cvData,
-    interviewHistory: db.interviewSessions.filter((s) => s.userId === user.id).slice(-10).reverse()
+    interviewHistory: db.interviewSessions
+      .filter((s) => s.userId === user.id && s.mode !== 'cv_profile_snapshot')
+      .slice(-10)
+      .reverse()
   };
 }
 
@@ -489,6 +494,52 @@ app.put('/api/profile', requireAuth, async (req, res) => {
         ? `З вашого опису додано скіли у статус «Заявлено»: ${newlyExtractedSkills.join(', ')}`
         : null
   });
+});
+
+// Збереження повного CV-профілю користувача (включно з адаптаціями під конкретні вакансії) у БД / Supabase
+app.put('/api/cv/profile', requireAuth, async (req, res) => {
+  const { cvProfile, vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+  if (!cvProfile || typeof cvProfile !== 'object') {
+    return res.status(400).json({ error: 'Передайте коректний об’єкт cvProfile.' });
+  }
+
+  user.cvProfile = {
+    ...cvProfile,
+    updatedAt: new Date().toISOString()
+  };
+  await syncUserToSupabase(user);
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.json({
+    ...buildBootstrapPayload(user.id, vacancyId),
+    savedAt: user.cvProfile.updatedAt
+  });
+});
+
+// Автоматична генерація Summary по всіх заповнених полях CV + обраній вакансії
+app.post('/api/cv/generate-summary', requireAuth, async (req, res) => {
+  const { cvDraft = {}, vacancyId = null } = req.body || {};
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  const targetVacancy =
+    db.vacancies.find((v) => v.id === vacancyId) ||
+    db.vacancies.find((v) => v.track === user.targetRole) ||
+    db.vacancies[0];
+  const verifiedSkills = getEvaluatedUserSkills(user.id).filter(
+    (s) => s.effectiveStatus === 'verified'
+  );
+
+  const result = await generateCvSummaryWithLLM({
+    user,
+    targetVacancy,
+    cvDraft,
+    verifiedSkills
+  });
+
+  res.json(result);
 });
 
 app.post('/api/skills/claim', requireAuth, async (req, res) => {

@@ -625,6 +625,105 @@ export function generateCandidateCV({ user, evaluatedSkills, targetVacancy, matc
 }
 
 /**
+ * 4.5. Автоматична генерація Summary для CV на основі всіх заповнених полів користувача та обраної вакансії
+ */
+export async function generateCvSummaryWithLLM({
+  user,
+  targetVacancy = null,
+  cvDraft = {},
+  verifiedSkills = []
+}) {
+  const headline = cvDraft.headline || targetVacancy?.title || `${user?.seniority || 'Junior'} ${user?.targetRole || 'Engineer'}`;
+  const hardSkills = (cvDraft.includedHardSkills || []).slice(0, 10);
+  const enabledExp = (cvDraft.experienceItems || []).filter((e) => e.enabled !== false);
+  const enabledProjects = (cvDraft.petProjects || []).filter((p) => p.enabled !== false);
+  const enabledEdu = (cvDraft.educationItems || []).filter((e) => e.enabled !== false && e.text);
+  const enabledLangs = (cvDraft.languages || []).filter((l) => l.enabled !== false && l.name);
+  const enabledPubs = (cvDraft.publications || []).filter((p) => p.enabled !== false && p.title);
+  const enabledAch = (cvDraft.achievements || []).filter((a) => a.enabled !== false && a.text);
+
+  const model = getGeminiModel();
+  if (model) {
+    try {
+      const prompt = `Ти — Senior Tech Recruiter (як у TechMagic / продуктових ІТ-компаніях).
+Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію.
+
+ЗАПОВНЕНІ ПОЛЯ КАНДИДАТА:
+- Тайтл: "${headline}"
+- Локація / формат: "${cvDraft.location || 'Не вказано'}"
+- Цільова вакансія: "${targetVacancy?.title || user?.targetRole || ''}" (${targetVacancy?.track || ''}, ${targetVacancy?.seniority || ''})
+- Опис вакансії: "${targetVacancy?.description || ''}"
+- Обрані Hard Skills: ${hardSkills.join(', ') || 'не вказано'}
+- Верифіковані скіли на SkyPrep: ${verifiedSkills.map((s) => `${s.skillName} (${s.effectiveMasteryScore}%)`).join(', ') || 'немає'}
+- Досвід: ${enabledExp.map((e) => `${e.roleTitle} (${e.period}) — ${e.techStack}; ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
+- Pet-проєкти та демо: ${enabledProjects.map((p) => `${p.title} [${p.techStack}]: ${p.description}`).join(' | ') || 'не вказано'}
+- Освіта та сертифікати: ${enabledEdu.map((e) => e.text).join('; ') || 'не вказано'}
+- Мови: ${enabledLangs.map((l) => `${l.name} (${l.level})`).join(', ') || `English (${user?.englishLevel || 'B2'})`}
+- Публікації / Досягнення: ${[...enabledPubs.map((p) => p.title), ...enabledAch.map((a) => a.text)].join('; ') || 'немає'}
+
+Вимоги:
+- Пиши професійною англійською мовою (стандарт міжнародного ІТ-резюме), якщо поля переважно англійською або технічні; якщо кандидат заповнив досвід українською — можна сформулювати англійською з точними ключовими словами вакансії.
+- НЕ вигадуй досвід, якого немає у вхідних полях.
+- Природно включи ключові технології з Hard Skills, досвіду та пет-проєктів.
+
+Поверни СТРОГО JSON:
+{
+  "summary": "Готовий текст Summary (3-4 речення)"
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (parsed?.summary && String(parsed.summary).trim().length > 30) {
+        return {
+          summary: String(parsed.summary).trim(),
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini CV summary fallback:', err.message);
+    }
+  }
+
+  // Адаптивний шаблонний генератор строго по заповнених полях користувача
+  const eduHint = enabledEdu[0]?.text ? ` (${enabledEdu[0].text.split('—')[0].trim()})` : '';
+  const skillsStr =
+    hardSkills.slice(0, 6).join(', ') ||
+    verifiedSkills.slice(0, 4).map((s) => s.skillName).join(', ') ||
+    user?.targetRole ||
+    'Software Engineering';
+  const expPart =
+    enabledExp.length > 0
+      ? ` Practical background as ${enabledExp[0].roleTitle.split('|')[0].trim()} using ${enabledExp[0].techStack || skillsStr}.`
+      : '';
+  const projPart =
+    enabledProjects.length > 0
+      ? ` Built hands-on projects including ${enabledProjects
+          .slice(0, 2)
+          .map((p) => `"${p.title}"`)
+          .join(' and ')} (${enabledProjects[0].techStack || skillsStr}).`
+      : '';
+  const pubPart =
+    enabledPubs.length > 0
+      ? ' Backed by research experience and scientific publications.'
+      : enabledAch.length > 0
+      ? ` Recognized through ${enabledAch[0].text}.`
+      : '';
+  const langStr =
+    enabledLangs.length > 0
+      ? enabledLangs.map((l) => `${l.name} (${l.level})`).join(', ')
+      : `English (${user?.englishLevel || 'B2'})`;
+
+  const generated = `${headline}${eduHint} focused on ${
+    targetVacancy?.title || user?.targetRole || 'engineering'
+  } roles. Skilled in ${skillsStr}.${expPart}${projPart}${pubPart} Languages: ${langStr}.`;
+
+  return {
+    summary: generated.replace(/\s+/g, ' ').trim(),
+    engine: 'field-composer-fallback'
+  };
+}
+
+/**
  * 5. Генерація унікальних тестів, теоретичних питань та тех. завдань «on-the-spot» під конкретну вакансію
  */
 export async function generateVacancyQuestionsWithLLM({

@@ -44,6 +44,7 @@ function toDbUser(u) {
     seniority: u.seniority,
     english_level: u.englishLevel,
     bio: u.bio || '',
+    cv_profile: u.cvProfile || {},
     simulated_days_offset: Number(u.simulatedDaysOffset || 0),
     created_at: u.createdAt || new Date().toISOString()
   };
@@ -59,6 +60,7 @@ function fromDbUser(row) {
     seniority: row.seniority,
     englishLevel: row.english_level,
     bio: row.bio || '',
+    cvProfile: row.cv_profile && typeof row.cv_profile === 'object' ? row.cv_profile : null,
     simulatedDaysOffset: Number(row.simulated_days_offset || 0),
     createdAt: row.created_at
   };
@@ -413,14 +415,35 @@ export async function initDatabase() {
         throw new Error(firstError.message);
       }
 
+      const allSessions = (sessionsRes.data || []).map(fromDbSession);
+      const cvSnapshotsByUser = new Map();
+      const regularSessions = [];
+
+      for (const sess of allSessions) {
+        if (sess.mode === 'cv_profile_snapshot' && Array.isArray(sess.results) && sess.results[0]) {
+          cvSnapshotsByUser.set(sess.userId, sess.results[0]);
+        } else {
+          regularSessions.push(sess);
+        }
+      }
+
+      const loadedUsers = (usersRes.data || []).map((row) => {
+        const u = fromDbUser(row);
+        const snap = cvSnapshotsByUser.get(u.id);
+        if ((!u.cvProfile || Object.keys(u.cvProfile).length === 0) && snap) {
+          u.cvProfile = snap;
+        }
+        return u;
+      });
+
       const loaded = {
-        users: (usersRes.data || []).map(fromDbUser),
+        users: loadedUsers,
         skills: (skillsRes.data || []).map(fromDbSkill),
         userSkills: (userSkillsRes.data || []).map(fromDbUserSkill),
         vacancies: (vacanciesRes.data || []).map(fromDbVacancy),
         questions: (questionsRes.data || []).map(fromDbQuestion),
         weeklyHistory: (weeklyRes.data || []).map(fromDbWeeklyRow),
-        interviewSessions: (sessionsRes.data || []).map(fromDbSession)
+        interviewSessions: regularSessions
       };
 
       // Додаємо нові базові питання з SEED_QUESTIONS, якщо їх ще немає в БД (не чіпаючи дані користувачів)
@@ -466,8 +489,33 @@ export async function initDatabase() {
 
 export async function syncUserToSupabase(user) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
-  const { error } = await supabaseClient.from('users').upsert(toDbUser(user));
-  if (error) console.warn('Supabase user sync warning:', error.message);
+  const fullPayload = toDbUser(user);
+  const { error } = await supabaseClient.from('users').upsert(fullPayload);
+  if (error) {
+    if (String(error.message || '').includes('cv_profile')) {
+      const { cv_profile: _ignored, ...legacyPayload } = fullPayload;
+      const { error: retryErr } = await supabaseClient.from('users').upsert(legacyPayload);
+      if (retryErr) console.warn('Supabase user sync warning:', retryErr.message);
+    } else {
+      console.warn('Supabase user sync warning:', error.message);
+    }
+  }
+
+  if (user.cvProfile && Object.keys(user.cvProfile).length > 0) {
+    const snapRow = {
+      id: `cv_snap_${user.id}`,
+      user_id: user.id,
+      vacancy_id: null,
+      skill_id: null,
+      question_id: null,
+      mode: 'cv_profile_snapshot',
+      score: 100,
+      results: [user.cvProfile],
+      created_at: new Date().toISOString()
+    };
+    const { error: snapErr } = await supabaseClient.from('interview_sessions').upsert(snapRow);
+    if (snapErr) console.warn('Supabase cv_profile snapshot warning:', snapErr.message);
+  }
 }
 
 export async function syncSkillToSupabase(skill) {

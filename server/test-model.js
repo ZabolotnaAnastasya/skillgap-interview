@@ -8,6 +8,7 @@ import {
 import {
   parseVacancyWithLLM,
   evaluateCandidateAnswer,
+  generateCvSummaryWithLLM,
   generateVacancyQuestionsWithLLM,
   generateCaseStudyWithLLM,
   evaluateCaseStudySubmission,
@@ -272,5 +273,26 @@ assert.match(code1, /^SKY-[A-F0-9]{4}-[A-F0-9]{4}$/, 'Код має відпов
 assert.equal(code1, code2, 'Код має бути детермінованим для однакових даних');
 assert.notEqual(code1, codeOther, 'Різні скіли мають отримувати різні коди підтвердження');
 console.log(`✅ Тест 13 пройдено: Код верифікації скіла працює (${code1} ≠ ${codeOther})`);
+
+// Тест 14: Автоматична генерація Summary по заповнених полях CV (пет-проєкти, мови, скіли)
+const summaryRes = await generateCvSummaryWithLLM({
+  user: SEED_USERS[0],
+  targetVacancy: SEED_VACANCIES[2],
+  cvDraft: {
+    headline: 'AI/ML Engineer Intern | Data Science Student',
+    includedHardSkills: ['Python', 'Pandas', 'LSTM', 'SQL'],
+    petProjects: [
+      { enabled: true, title: 'Trajectory Reconstruction Demo', techStack: 'Python, Kalman Filter, LSTM', description: 'IMU modeling' }
+    ],
+    languages: [
+      { enabled: true, name: 'Ukrainian', level: 'Native' },
+      { enabled: true, name: 'English', level: 'Upper-Intermediate (B2)' }
+    ]
+  },
+  verifiedSkills: []
+});
+assert.ok(summaryRes.summary.includes('Python'), 'Згенероване Summary має враховувати вказані скіли');
+assert.ok(summaryRes.summary.includes('Trajectory Reconstruction Demo'), 'Summary має враховувати пет-проєкти');
+console.log(`✅ Тест 14 пройдено: Автогенерація Summary по полях CV працює (${summaryRes.engine})`);
 
 console.log('🎉 Усі тести системи успішно пройдено!');
