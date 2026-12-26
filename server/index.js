@@ -10,6 +10,7 @@ import {
   seedSupabaseDatabase,
   dbStatus,
   syncUserToSupabase,
+  syncSkillToSupabase,
   syncUserSkillToSupabase,
   syncVacancyToSupabase,
   syncQuestionToSupabase,
@@ -453,6 +454,66 @@ app.post('/api/skills/claim', requireAuth, async (req, res) => {
   res.json(buildBootstrapPayload(user.id));
 });
 
+app.post('/api/skills/custom', requireAuth, async (req, res) => {
+  const { name, category = 'Custom', description = '', initialEstimate = 45 } = req.body || {};
+  const cleanName = String(name || '').trim();
+  if (cleanName.length < 2 || cleanName.length > 60) {
+    return res.status(400).json({ error: 'Назва скіла має містити від 2 до 60 символів.' });
+  }
+
+  const user = db.users.find((u) => u.id === req.authUser.userId);
+  if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
+
+  // Якщо такий скіл уже є в каталозі (без урахування регістру) — перевикористовуємо його
+  let skillObj = db.skills.find((s) => s.name.toLowerCase() === cleanName.toLowerCase());
+  if (!skillObj) {
+    const slug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9а-яіїєґ]+/gi, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28);
+    skillObj = {
+      id: `custom_${slug || 'skill'}_${Date.now().toString(36).slice(-4)}`,
+      name: cleanName,
+      category: String(category || 'Custom').trim() || 'Custom',
+      description: String(description || `Власна технічна навичка кандидата: ${cleanName}`).trim(),
+      approvalThreshold: 75,
+      baseDecayRate: 0.0045
+    };
+    db.skills.push(skillObj);
+    await syncSkillToSupabase(skillObj);
+  }
+
+  let existingUserSkill = db.userSkills.find(
+    (us) => us.userId === user.id && us.skillId === skillObj.id
+  );
+  if (!existingUserSkill) {
+    existingUserSkill = {
+      id: `us_${Date.now()}_${skillObj.id}`,
+      userId: user.id,
+      skillId: skillObj.id,
+      masteryScore: Math.min(70, Math.max(20, Number(initialEstimate) || 45)),
+      status: 'claimed',
+      seasonConfirmations: 0,
+      passedTest: false,
+      passedTheory: false,
+      passedCoding: false,
+      lastVerifiedAt: null,
+      lastPracticedAt: new Date().toISOString(),
+      knowledgeGaps: []
+    };
+    db.userSkills.push(existingUserSkill);
+    await syncUserSkillToSupabase(existingUserSkill);
+  }
+
+  if (!dbStatus.supabaseConnected) saveLocalDb(db);
+
+  res.status(201).json({
+    ...buildBootstrapPayload(user.id),
+    createdSkill: skillObj
+  });
+});
+
 app.post('/api/time-simulation', requireAuth, async (req, res) => {
   const { daysOffset = 0, vacancyId = null } = req.body;
   const user = db.users.find((u) => u.id === req.authUser.userId);
@@ -853,7 +914,8 @@ app.post('/api/meet/dossier', requireAuth, async (req, res) => {
     vacancyId = null,
     companyName = '',
     interviewerInfo = '',
-    previousInterviewNotes = ''
+    previousInterviewNotes = '',
+    selectedSkillIds = null
   } = req.body || {};
 
   const user = db.users.find((u) => u.id === req.authUser.userId);
@@ -869,6 +931,8 @@ app.post('/api/meet/dossier', requireAuth, async (req, res) => {
     vacancy,
     user,
     userSkills: evaluatedSkills,
+    skillsCatalog: db.skills,
+    selectedSkillIds,
     companyName,
     interviewerInfo,
     previousInterviewNotes
@@ -882,7 +946,8 @@ app.post('/api/meet/start', requireAuth, async (req, res) => {
     vacancyId = null,
     language = 'uk',
     interviewContext = null,
-    selectedProject = null
+    selectedProject = null,
+    selectedSkillIds = null
   } = req.body || {};
   const user = db.users.find((u) => u.id === req.authUser.userId);
   if (!user) return res.status(404).json({ error: 'Користувача не знайдено' });
@@ -892,11 +957,13 @@ app.post('/api/meet/start', requireAuth, async (req, res) => {
     db.vacancies.find((v) => v.track === user.targetRole) ||
     db.vacancies[0];
 
+  const hasCustomSelection = Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0;
   const customPlan =
-    selectedProject || interviewContext?.previousInterviewNotes
+    selectedProject || interviewContext?.previousInterviewNotes || hasCustomSelection
       ? await generateProjectMeetQuestions({
           vacancy,
           selectedProject,
+          selectedSkillIds: hasCustomSelection ? selectedSkillIds : null,
           interviewContext,
           skillsCatalog: db.skills,
           language: language === 'en' ? 'en' : 'uk'
@@ -911,6 +978,7 @@ app.post('/api/meet/start', requireAuth, async (req, res) => {
     questions: db.questions,
     interviewContext,
     selectedProject,
+    selectedSkillIds: hasCustomSelection ? selectedSkillIds : null,
     customPlan
   });
 

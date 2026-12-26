@@ -1256,6 +1256,8 @@ export async function generateInterviewDossierWithLLM({
   vacancy,
   user,
   userSkills = [],
+  skillsCatalog = [],
+  selectedSkillIds = null,
   companyName = '',
   interviewerInfo = '',
   previousInterviewNotes = ''
@@ -1264,6 +1266,12 @@ export async function generateInterviewDossierWithLLM({
   const effectiveInterviewer = String(interviewerInfo || '').trim();
   const cleanNotes = String(previousInterviewNotes || '').trim().slice(0, 3500);
   const track = vacancy?.track || user?.targetRole || 'Software Engineering';
+
+  const skillsMap = new Map(skillsCatalog.map((s) => [s.id, s]));
+  const focusedSkillNames =
+    Array.isArray(selectedSkillIds) && selectedSkillIds.length > 0
+      ? selectedSkillIds.map((id) => skillsMap.get(id)?.name || id)
+      : (vacancy?.requiredSkills || []).map((rs) => rs.name);
 
   const verifiedList = userSkills
     .filter((s) => s.effectiveStatus === 'verified')
@@ -1281,6 +1289,7 @@ export async function generateInterviewDossierWithLLM({
 - Компанія: "${effectiveCompany || 'Не вказано'}"
 - Вакансія: "${vacancy?.title || track}" (${vacancy?.seniority || user?.seniority || 'Middle'}, трек: ${track}, English: ${vacancy?.englishLevel || 'B2'})
 - Опис вакансії: "${vacancy?.description || ''}"
+- Обрані кандидатом скіли у фокусі співбесіди: ${focusedSkillNames.join(', ') || track}
 - Інформація про інтерв'юера (якщо відома): "${effectiveInterviewer || 'Не вказано'}"
 - Профіль/резюме кандидата: ${user?.name || 'Кандидат'}, ${user?.seniority || 'Junior/Middle'}, біо: "${user?.bio || 'Не заповнено'}"
 - Верифіковані скіли: ${verifiedList.join('; ') || 'поки немає'}
@@ -1481,7 +1490,7 @@ ${cleanNotes || 'Немає додаткових нотаток'}
       },
       possibleProjects: projects,
       priorityTopics: [
-        ...(vacancy?.requiredSkills || []).map((rs) => rs.name).slice(0, 4),
+        ...focusedSkillNames.slice(0, 5),
         'Практичний кейс та захист архітектурних компромісів'
       ],
       pitchOptions: [

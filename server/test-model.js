@@ -153,8 +153,13 @@ assert.ok(turn1.recruiterReply.length > 10, 'Рекрутер має повер�
 assert.ok(turn1.mentionedConcepts.length >= 2, 'Мають бути виділені згадані концепти');
 const summary = generateMeetSummary({ session: meetSess });
 assert.equal(summary.turnsCount, 1, 'У підсумку має бути враховано 1 відповідь');
+assert.equal(summary.questionReviews.length, 1, 'Звіт має містити детальний розбір кожного питання');
+assert.ok(
+  summary.questionReviews[0].candidateAnswer && summary.questionReviews[0].referenceSolution,
+  'Розбір питання має містити відповідь кандидата та зразок сильної відповіді'
+);
 console.log(
-  `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%)`
+  `✅ Тест 8 пройдено: Міт з рекрутером працює (Точність=${summary.technicalAccuracy}%, Комунікація=${summary.communicationScore}%, звіт по ${summary.questionReviews.length} питанню)`
 );
 
 // Тест 9: On-the-spot AI генерація питань під обрану вакансію
@@ -219,6 +224,31 @@ assert.equal(
 );
 console.log(
   `✅ Тест 11 пройдено: Досьє згенерувало ${dossierRes.dossier.possibleProjects.length} проєкти, невідомі поля чесно = null (N/A)`
+);
+
+// Тест 12: Власний (кастомний) скіл у плані співбесіди навіть без базових питань у БД
+const customSkill = {
+  id: 'custom_dbt_test',
+  name: 'dbt & Data Modeling',
+  category: 'Data Science',
+  description: 'Власна навичка кандидата: dbt',
+  approvalThreshold: 75,
+  baseDecayRate: 0.0045
+};
+const customMeet = createMeetSession({
+  user: SEED_USERS[0],
+  vacancy: SEED_VACANCIES[2],
+  language: 'uk',
+  skillsCatalog: [...SEED_SKILLS, customSkill],
+  questions: SEED_QUESTIONS,
+  selectedSkillIds: ['custom_dbt_test', 'sql_postgres']
+});
+assert.ok(
+  customMeet.plan.some((step) => step.skillId === 'custom_dbt_test'),
+  'План співбесіди має включати власний доданий скіл кандидата'
+);
+console.log(
+  `✅ Тест 12 пройдено: Співбесіда автоматично включила власний скіл "${customSkill.name}" у план (${customMeet.plan.length} етапи)`
 );
 
 console.log('🎉 Усі тести системи успішно пройдено!');

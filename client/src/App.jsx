@@ -105,15 +105,23 @@ function AppContent() {
     const init = async () => {
       const token = getStoredToken();
       if (token) {
-        try {
-          await fetchAuthenticatedBootstrap();
-          clearTimeout(wakeTimer);
-          setWakingServer(false);
-          setLoading(false);
-          return;
-        } catch (err) {
-          if (err.status === 401) {
-            clearStoredToken();
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            await fetchAuthenticatedBootstrap();
+            clearTimeout(wakeTimer);
+            setWakingServer(false);
+            setLoading(false);
+            return;
+          } catch (err) {
+            if (err.status === 401) {
+              clearStoredToken();
+              break;
+            }
+            // Якщо Render прокидається або повертає тимчасовий 502/503 — повторюємо спробу перед виходом у гостьовий режим
+            if (attempt < 2) {
+              setWakingServer(true);
+              await new Promise((r) => setTimeout(r, 2500));
+            }
           }
         }
       }

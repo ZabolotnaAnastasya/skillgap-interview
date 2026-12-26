@@ -15,6 +15,9 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
     bio: user?.bio || ''
   });
   const [selectedNewSkillId, setSelectedNewSkillId] = useState('');
+  const [customSkillName, setCustomSkillName] = useState('');
+  const [customSkillCategory, setCustomSkillCategory] = useState('Custom');
+  const [isAddingCustomSkill, setIsAddingCustomSkill] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
 
   useEffect(() => {
@@ -70,6 +73,30 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
       setStatusMessage('Скіл додано у ваш список.');
     } catch (err) {
       setStatusMessage('Помилка додавання скіла: ' + err.message);
+    }
+  };
+
+  const handleCreateCustomSkill = async (e) => {
+    e.preventDefault();
+    const clean = customSkillName.trim();
+    if (clean.length < 2) return;
+    setIsAddingCustomSkill(true);
+    try {
+      const data = await apiFetch('/api/skills/custom', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: clean,
+          category: customSkillCategory,
+          initialEstimate: 48
+        })
+      });
+      onRefresh(data);
+      setCustomSkillName('');
+      setStatusMessage(`Власний скіл «${data.createdSkill?.name || clean}» створено та додано у ваш профіль!`);
+    } catch (err) {
+      setStatusMessage('Помилка створення власного скіла: ' + err.message);
+    } finally {
+      setIsAddingCustomSkill(false);
     }
   };
 
@@ -281,7 +308,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
 
             <div>
               <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Додати скіл вручну
+                Додати скіл із каталогу
               </label>
               <div className="inline-action-row" style={{ marginTop: '6px' }}>
                 <select
@@ -307,6 +334,42 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
                 </button>
               </div>
             </div>
+
+            <form onSubmit={handleCreateCustomSkill}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                ✨ Або створити власний скіл (будь-яка технологія)
+              </label>
+              <div className="inline-action-row" style={{ marginTop: '6px' }}>
+                <input
+                  type="text"
+                  className="input-field"
+                  style={{ flex: '1 1 180px' }}
+                  placeholder="Напр., dbt, Snowflake, Power BI, FastAPI..."
+                  value={customSkillName}
+                  onChange={(e) => setCustomSkillName(e.target.value)}
+                />
+                <select
+                  className="select-field"
+                  style={{ flex: '0 1 140px' }}
+                  value={customSkillCategory}
+                  onChange={(e) => setCustomSkillCategory(e.target.value)}
+                >
+                  <option value="Custom">Власний</option>
+                  <option value="Data Science">Data Science</option>
+                  <option value="AI Engineering">AI Engineering</option>
+                  <option value="Backend">Backend</option>
+                  <option value="Fullstack">Fullstack</option>
+                  <option value="IT English">IT English</option>
+                </select>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={isAddingCustomSkill || customSkillName.trim().length < 2}
+                >
+                  {isAddingCustomSkill ? '⏳...' : '+ Створити'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
 
