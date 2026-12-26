@@ -45,6 +45,8 @@ export default function VacanciesParserPage({
   const [deletingVacancyId, setDeletingVacancyId] = useState(null);
   const [isEditingVacancy, setIsEditingVacancy] = useState(false);
   const [isSavingVacancyEdit, setIsSavingVacancyEdit] = useState(false);
+  const [isResearchingCompany, setIsResearchingCompany] = useState(false);
+  const [addingSkillName, setAddingSkillName] = useState(null);
   const [editNotice, setEditNotice] = useState(null);
   const [editForm, setEditForm] = useState(null);
 
@@ -114,6 +116,63 @@ export default function VacanciesParserPage({
       setEditNotice(`⚠️ Помилка збереження: ${err.message}`);
     } finally {
       setIsSavingVacancyEdit(false);
+    }
+  };
+
+  // Пошук / оновлення інфи про компанію та можливі проєкти для вже розпарсеної вакансії
+  const handleResearchCompanyForVacancy = async (vac) => {
+    if (!vac) return;
+    setIsResearchingCompany(true);
+    setEditNotice(null);
+    try {
+      const data = await apiFetch('/api/meet/dossier', {
+        method: 'POST',
+        body: JSON.stringify({
+          vacancyId: vac.id,
+          companyName: vac.company,
+          interviewerInfo: vac.interviewDossier?.companyProfile?.interviewerSpecialization || '',
+          previousInterviewNotes: vac.userNotes || vac.interviewDossier?.userNotes || ''
+        })
+      });
+      // Перезавантажуємо bootstrap, щоб оновити збережене досьє на картці вакансії
+      const refreshed = await apiFetch(`/api/bootstrap?vacancyId=${encodeURIComponent(vac.id)}`);
+      onRefresh(refreshed);
+      const cp = data.dossier?.companyProfile || {};
+      const filledCount = Object.values(cp).filter(Boolean).length;
+      setEditNotice(
+        `🔎 Досьє компанії оновлено (${
+          data.engine === 'gemini-llm' ? 'Google Gemini AI' : 'Адаптивний аналіз'
+        }): заповнено ${filledCount} полів профілю, згенеровано ${
+          data.dossier?.possibleProjects?.length || 0
+        } можливих проєктів (невідоме чесно позначено N/A).`
+      );
+    } catch (err) {
+      setEditNotice(`⚠️ Не вдалося оновити інфу про компанію: ${err.message}`);
+    } finally {
+      setIsResearchingCompany(false);
+    }
+  };
+
+  // Додавання нового скіла, витягнутого парсером із вакансії, прямо в каталог і «Мої скіли»
+  const handleAddExtractedSkillToProfile = async (skillItem) => {
+    if (!skillItem?.name) return;
+    setAddingSkillName(skillItem.name);
+    setEditNotice(null);
+    try {
+      const data = await apiFetch('/api/skills/custom', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: skillItem.name,
+          category: skillItem.category || 'Domain',
+          initialEstimate: 45
+        })
+      });
+      onRefresh(data);
+      setEditNotice(`✅ Скіл «${skillItem.name}» додано у ваш профіль та каталог скілів!`);
+    } catch (err) {
+      setEditNotice(`⚠️ Не вдалося додати скіл: ${err.message}`);
+    } finally {
+      setAddingSkillName(null);
     }
   };
 
@@ -193,9 +252,12 @@ export default function VacanciesParserPage({
         </p>
       </div>
 
-      <div className="grid-2" style={{ alignItems: 'start', marginBottom: '26px' }}>
-        {/* Ліва колонка: LLM Парсер чужої вакансії */}
-        <div className="glass-card">
+      <div className="grid-2" style={{ alignItems: 'stretch', marginBottom: '26px' }}>
+        {/* Ліва колонка: LLM Парсер чужої вакансії (розтягується до висоти профілю вакансії справа!) */}
+        <div
+          className="glass-card"
+          style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
             <h3 style={{ margin: 0, color: 'var(--sky-900)' }}>
               ✨ Подати власну вакансію (LLM JSON Парсер)
@@ -251,12 +313,12 @@ export default function VacanciesParserPage({
             </div>
           </form>
 
-          {/* Відображення згенерованого JSON об'єкта парсера */}
+          {/* Відображення згенерованого JSON об'єкта парсера (розтягується по всій висоті картки!) */}
           {parsedJsonResult && (
-            <div style={{ marginTop: '18px' }}>
+            <div style={{ marginTop: '18px', flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: '260px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
                 <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--sky-800)' }}>
-                  🔒 Збережено у «Мої приватні вакансії» ({parsedJsonResult.matchedQuestionIds?.length || 0} питань підтягнуто з БД):
+                  🔒 Збережено у «Мої приватні вакансії» ({parsedJsonResult.requiredSkills?.length || 0} скілів • рушій: {parsedJsonResult.parserEngine}):
                 </span>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button
@@ -297,7 +359,9 @@ export default function VacanciesParserPage({
               <pre
                 className="code-editor-field"
                 style={{
-                  maxHeight: '240px',
+                  flex: '1 1 260px',
+                  minHeight: '260px',
+                  maxHeight: 'none',
                   overflowY: 'auto',
                   margin: 0,
                   fontSize: '0.78rem'
@@ -390,6 +454,15 @@ export default function VacanciesParserPage({
                 }}
               >
                 📄 CV під вакансію
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={isResearchingCompany}
+                onClick={() => handleResearchCompanyForVacancy(currentVacancy)}
+                title="Пошукати або оновити інформацію про компанію та можливі проєкти через AI"
+              >
+                {isResearchingCompany ? '⏳ Шукаємо інфу...' : '🔎 Пошукати інфу про компанію (AI)'}
               </button>
               {currentVacancy.isCustom && (
                 <button
@@ -684,6 +757,41 @@ export default function VacanciesParserPage({
                 }}
               >
                 ⚠️ {generateError}
+              </div>
+            )}
+
+            {/* Нові скіли з вакансії, яких ще не було в базовій БД — 1 клік додати в профіль! */}
+            {(currentVacancy.requiredSkills || []).some((rs) => rs.isExternalSkill) && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  background: 'var(--amber-100)',
+                  border: '1px solid rgba(217, 119, 6, 0.35)',
+                  marginBottom: '12px',
+                  fontSize: '0.8rem',
+                  color: '#92400e'
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  ✨ Нові скіли з вакансії (ще немає у вашому профілі — натисніть, щоб додати):
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {(currentVacancy.requiredSkills || [])
+                    .filter((rs) => rs.isExternalSkill)
+                    .map((rs) => (
+                      <button
+                        key={rs.skillId}
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                        disabled={addingSkillName === rs.name}
+                        onClick={() => handleAddExtractedSkillToProfile(rs)}
+                      >
+                        {addingSkillName === rs.name ? '⏳...' : `+ ${rs.name}`}
+                      </button>
+                    ))}
+                </div>
               </div>
             )}
 
