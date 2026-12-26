@@ -404,6 +404,7 @@ function AppContent() {
                   appData={appData}
                   sessionConfig={sessionConfig}
                   onUpdateSessionConfig={setSessionConfig}
+                  onSelectVacancy={handleSelectVacancy}
                   onRefresh={setAppData}
                 />
               </ProtectedRoute>
@@ -417,7 +418,11 @@ function AppContent() {
                 isAuthenticated={isAuthenticated}
                 reason="Увійдіть або зареєструйтеся, щоб приєднатися до голосового міту з AI-рекрутером."
               >
-                <RecruiterMeetPage appData={appData} onRefresh={setAppData} />
+                <RecruiterMeetPage
+                  appData={appData}
+                  onSelectVacancy={handleSelectVacancy}
+                  onRefresh={setAppData}
+                />
               </ProtectedRoute>
             }
           />

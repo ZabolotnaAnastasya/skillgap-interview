@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS vacancies (
   parser_engine TEXT DEFAULT 'seed',
   required_skills JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{ skillId, name, targetScore, weight, implicitReason }]
   matched_question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  interview_dossier JSONB NOT NULL DEFAULT '{}'::jsonb, -- Профіль компанії (з чесним N/A), можливі проєкти, пастки, нотатки Read AI
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

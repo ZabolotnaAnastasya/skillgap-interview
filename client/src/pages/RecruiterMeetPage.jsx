@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import SkillSelectorChips from '../components/SkillSelectorChips.jsx';
+import VacancySelect from '../components/VacancySelect.jsx';
 import RecruiterAvatar from '../components/RecruiterAvatar.jsx';
 import { apiFetch } from '../services/api.js';
 
@@ -43,7 +44,7 @@ function formatTimer(totalSec) {
   return `${mins}:${secs}`;
 }
 
-export default function RecruiterMeetPage({ appData, onRefresh }) {
+export default function RecruiterMeetPage({ appData, onSelectVacancy, onRefresh }) {
   const navigate = useNavigate();
   const {
     user,
@@ -57,6 +58,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [selectedVacancyId, setSelectedVacancyId] = useState(
     activeVacancyId || vacancies[0]?.id || ''
   );
+
+  // Синхронізуємо активну вакансію при переході з інших вкладок (Вакансії / Тренування / CV)
+  useEffect(() => {
+    if (activeVacancyId && activeVacancyId !== selectedVacancyId) {
+      setSelectedVacancyId(activeVacancyId);
+    }
+  }, [activeVacancyId]);
   const [language, setLanguage] = useState('uk'); // 'uk' | 'en'
   const [meetState, setMeetState] = useState(null);
   const [meetSummary, setMeetSummary] = useState(null);
@@ -73,6 +81,8 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [dossier, setDossier] = useState(null);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [isGeneratingDossier, setIsGeneratingDossier] = useState(false);
+  const [isSavingFactsToVacancy, setIsSavingFactsToVacancy] = useState(false);
+  const [factsSaveNotice, setFactsSaveNotice] = useState(null);
   const [dossierError, setDossierError] = useState(null);
   const [showStrategyBox, setShowStrategyBox] = useState(true);
   const [showInterviewSkillPicker, setShowInterviewSkillPicker] = useState(false);
@@ -80,16 +90,69 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     (activeVacancyObj?.requiredSkills || []).map((rs) => rs.skillId)
   );
 
+  // Автопідтягуємо вже розпарсене досьє, профіль компанії, проєкти та нотатки прямо з обраної вакансії!
   useEffect(() => {
     const vac = vacancies.find((v) => v.id === selectedVacancyId);
-    if (vac?.company) {
+    if (!vac) return;
+    setFactsSaveNotice(null);
+    if (vac.company) {
       setCompanyName(vac.company);
     }
-    const reqIds = (vac?.requiredSkills || []).map((rs) => rs.skillId);
+    const reqIds = (vac.requiredSkills || []).map((rs) => rs.skillId);
     if (reqIds.length > 0) {
       setSelectedSkillIds(reqIds);
     }
+    const savedDossier = vac.interviewDossier;
+    if (savedDossier && Object.keys(savedDossier).length > 0) {
+      setDossier(savedDossier);
+      setCompanyProfile({
+        ...EMPTY_COMPANY_PROFILE,
+        ...(savedDossier.companyProfile || {})
+      });
+      if (savedDossier.selectedProjectId) {
+        setSelectedProjectId(savedDossier.selectedProjectId);
+      } else if (savedDossier.possibleProjects?.length > 0) {
+        setSelectedProjectId(savedDossier.possibleProjects[0].id);
+      }
+      if (vac.userNotes || savedDossier.userNotes) {
+        const notesVal = vac.userNotes || savedDossier.userNotes || '';
+        setPreviousInterviewNotes(notesVal);
+      }
+    } else {
+      setDossier(null);
+      setCompanyProfile(EMPTY_COMPANY_PROFILE);
+      setSelectedProjectId(null);
+    }
   }, [selectedVacancyId]);
+
+  const handleSaveFactsToVacancy = async () => {
+    if (!activeVacancyObj?.isCustom) return;
+    setIsSavingFactsToVacancy(true);
+    setFactsSaveNotice(null);
+    try {
+      const data = await apiFetch(`/api/vacancies/${encodeURIComponent(activeVacancyObj.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          company: companyName,
+          userNotes: previousInterviewNotes,
+          companyProfile,
+          selectedProjectId,
+          interviewDossier: {
+            ...(dossier || {}),
+            companyProfile,
+            selectedProjectId,
+            userNotes: previousInterviewNotes
+          }
+        })
+      });
+      onRefresh(data);
+      setFactsSaveNotice('💾 Факти компанії, нотатки та обраний проєкт збережено у вакансію (враховуватиметься і в CV!).');
+    } catch (err) {
+      setFactsSaveNotice(`⚠️ Не вдалося зберегти факти: ${err.message}`);
+    } finally {
+      setIsSavingFactsToVacancy(false);
+    }
+  };
 
   const toggleInterviewSkill = (skillId) => {
     setSelectedSkillIds((prev) =>
@@ -1185,17 +1248,14 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
           {!isCallActive && (
             <div className="inline-action-row" style={{ gap: '10px' }}>
-              <select
-                className="select-field select-responsive"
+              <VacancySelect
+                vacancies={vacancies}
                 value={selectedVacancyId}
-                onChange={(e) => setSelectedVacancyId(e.target.value)}
-              >
-                {vacancies.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    [{v.track}] {v.title}
-                  </option>
-                ))}
-              </select>
+                onChange={(vacId) => {
+                  setSelectedVacancyId(vacId);
+                  if (onSelectVacancy) onSelectVacancy(vacId);
+                }}
+              />
 
               <div className="inline-action-row" style={{ gap: '6px' }}>
                 <button
@@ -1234,17 +1294,47 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
                   Gemini автозаповнить поля про компанію та згенерує можливі проєкти команди. Якщо модель не знає фактів — чесно поставить <strong>N/A</strong>, щоб ви могли підправити вручну.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={isGeneratingDossier}
-                onClick={handleGenerateDossier}
-              >
-                {isGeneratingDossier
-                  ? '⏳ Досліджуємо компанію та проєкти...'
-                  : '🔎 Автозаповнити про компанію + проєкти (AI)'}
-              </button>
+              <div className="inline-action-row" style={{ gap: '8px' }}>
+                {activeVacancyObj?.isCustom && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isSavingFactsToVacancy}
+                    onClick={handleSaveFactsToVacancy}
+                  >
+                    {isSavingFactsToVacancy ? '⏳...' : '💾 Зберегти факти у вакансію'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={isGeneratingDossier}
+                  onClick={handleGenerateDossier}
+                >
+                  {isGeneratingDossier
+                    ? '⏳ Оновлюємо досьє та проєкти...'
+                    : dossier
+                    ? '🔄 Оновити досьє з новими фактами (AI)'
+                    : '🔎 Автозаповнити про компанію + проєкти (AI)'}
+                </button>
+              </div>
             </div>
+
+            {factsSaveNotice && (
+              <div
+                style={{
+                  background: factsSaveNotice.startsWith('⚠️') ? 'var(--rose-100)' : 'var(--emerald-100)',
+                  color: factsSaveNotice.startsWith('⚠️') ? '#9f1239' : '#065f46',
+                  borderRadius: '10px',
+                  padding: '8px 12px',
+                  marginBottom: '12px',
+                  fontSize: '0.82rem',
+                  fontWeight: 600
+                }}
+              >
+                {factsSaveNotice}
+              </div>
+            )}
 
             <div
               style={{

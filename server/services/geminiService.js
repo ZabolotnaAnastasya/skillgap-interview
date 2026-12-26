@@ -10,7 +10,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { config } from '../config/env.js';
 
-function getGeminiModel() {
+function getGeminiModel(temperature = 0.2) {
   if (!config.geminiApiKey) {
     return null;
   }
@@ -18,11 +18,145 @@ function getGeminiModel() {
     const genAI = new GoogleGenerativeAI(config.geminiApiKey);
     return genAI.getGenerativeModel({
       model: config.geminiModel,
-      generationConfig: { responseMimeType: 'application/json' }
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature
+      }
     });
   } catch {
     return null;
   }
+}
+
+/**
+ * Безпечний парсер JSON-відповідей від LLM (знімає markdown-обгортки ```json ... ``` та зайвий текст)
+ */
+function safeParseLlmJson(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return null;
+  try {
+    return JSON.parse(txt);
+  } catch {
+    const cleaned = txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      const start = cleaned.indexOf('{');
+      const end = cleaned.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(cleaned.slice(start, end + 1));
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+}
+
+/**
+ * Попереднє очищення Ctrl+A копіпасту зі сторінок DOU, Djinni, LinkedIn, Work.ua:
+ * - Відрізає верхнє меню, опитування DOU, лічильники та нижні блоки «Схожі вакансії» / «Гарячі вакансії» / футер
+ * - Витягує структуровані підказки (компанія, опис компанії, локація, заголовок позиції)
+ */
+export function cleanVacancyPageNoise(rawText) {
+  const original = String(rawText || '').replace(/\r\n/g, '\n');
+  let lines = original.split('\n').map((l) => l.replace(/\u2009|\u00A0/g, ' ').trim());
+
+  // 1. Обрізаємо нижній «сміттєвий» хвіст сайту (схожі/гарячі вакансії, перемикач мов, футер)
+  const footerMarkers = [
+    /^відгукнутися на вакансію/i,
+    /^гарячі\s+.+\s+вакансії/i,
+    /^схожі вакансії/i,
+    /^всі\s+.+\s+вакансії$/i,
+    /^нас уже\s+\d/i,
+    /^©\s*20\d\d/i,
+    /^пишіть нам на\s+support@/i,
+    /^поділитися вакансією/i,
+    /^similar jobs$/i
+  ];
+  let cutIndex = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (footerMarkers.some((rx) => rx.test(lines[i]))) {
+      cutIndex = i;
+      break;
+    }
+  }
+  lines = lines.slice(0, cutIndex);
+
+  // 2. Видаляємо верхній шум сайтів (опитування DOU, меню навігації, пошук, хрестик)
+  const headerNoisePatterns = [
+    /^\d{1,3}%$/,
+    /^зарплатне опитування/i,
+    /^заповнити анкету/i,
+    /^[×x✕]$/,
+    /^форум\s+стрічка\s+зарплати/i,
+    /^пошук$/i,
+    /^вакансії\s+перша робота\s+тренди/i,
+    /^(авто|світла|темна)$/i,
+    /^українська\s+english$/i
+  ];
+  const cleanedLines = lines.filter((l) => l.length > 0 && !headerNoisePatterns.some((rx) => rx.test(l)));
+
+  // 3. Витягуємо структурні підказки DOU / Djinni (компанія, короткий опис компанії, хлібні крихти, заголовок)
+  let detectedCompany = null;
+  let detectedCompanyOverview = null;
+  let detectedCategory = null;
+  let detectedLocation = null;
+  let detectedTitle = null;
+
+  const bodyLines = [];
+  for (let i = 0; i < cleanedLines.length; i++) {
+    const line = cleanedLines[i];
+
+    // Патерн DOU: "NDA Recruitment Всі вакансії компанії"
+    const douCompMatch = line.match(/^(.+?)\s+всі вакансії компанії$/i);
+    if (douCompMatch && !detectedCompany) {
+      detectedCompany = douCompMatch[1].trim();
+      // Наступний рядок на DOU часто є описом компанії (перед "Всі вакансії / ...")
+      const nextLine = cleanedLines[i + 1];
+      if (nextLine && !/^всі вакансії\s*\//i.test(nextLine) && nextLine.length > 25 && nextLine.length < 350) {
+        detectedCompanyOverview = nextLine;
+        i += 1;
+      }
+      continue;
+    }
+
+    // Патерн DOU хлібних крихт: "Всі вакансії / Analyst / Київ"
+    const breadcrumbMatch = line.match(/^всі вакансії\s*\/\s*([^/]+?)(?:\s*\/\s*(.+))?$/i);
+    if (breadcrumbMatch) {
+      detectedCategory = breadcrumbMatch[1].trim();
+      if (breadcrumbMatch[2]) detectedLocation = breadcrumbMatch[2].trim();
+      continue;
+    }
+
+    // Дата + теги DOU: "17 грудня 2026 deftech бронювання"
+    if (/^\d{1,2}\s+[а-яіїєґ]+\s+20\d\d/i.test(line)) {
+      continue;
+    }
+
+    // Перший короткий змістовний рядок після метаданих — це назва вакансії (напр., "Financial analyst")
+    if (
+      !detectedTitle &&
+      line.length >= 3 &&
+      line.length <= 85 &&
+      !/^(київ|львів|одеса|харків|дніпро|віддалено|remote|ukraine)$/i.test(line)
+    ) {
+      detectedTitle = line;
+    }
+
+    bodyLines.push(line);
+  }
+
+  return {
+    cleanedText: bodyLines.join('\n').trim() || original.trim(),
+    detectedCompany,
+    detectedCompanyOverview,
+    detectedCategory,
+    detectedLocation,
+    detectedTitle
+  };
 }
 
 // Словник явних та непрямих («хитро сформульованих») індикаторів для семантичного розпізнавання скілів
@@ -121,175 +255,324 @@ const SEMANTIC_SKILL_RULES = [
 ];
 
 /**
- * 1. Парсинг вакансії у строгий JSON (Gemini API + семантичне розпізнавання непрямих вимог)
+ * Хелпер збирання всіх накопичених фактів вакансії (профіль компанії, проєкти, нотатки рекрутера / Read AI)
  */
-export async function parseVacancyWithLLM(rawText, availableSkills, availableQuestions) {
-  const model = getGeminiModel();
+export function buildVacancyFactsText(vacancy, extraNotes = '') {
+  if (!vacancy && !extraNotes) return '';
+  const dossier = vacancy?.interviewDossier || {};
+  const cp = dossier.companyProfile || {};
+  const notes = String(extraNotes || vacancy?.userNotes || dossier.userNotes || '').trim();
+  const projects = Array.isArray(dossier.possibleProjects) ? dossier.possibleProjects : [];
+
+  return [
+    cp.companyOverview ? `Про компанію: ${cp.companyOverview}` : '',
+    cp.typicalInterviewFormat ? `Формат співбесід: ${cp.typicalInterviewFormat}` : '',
+    cp.interviewerSpecialization ? `Спеціалізація інтерв'юера: ${cp.interviewerSpecialization}` : '',
+    cp.openSourceInsights ? `Інсайти з відкритих джерел: ${cp.openSourceInsights}` : '',
+    projects.length > 0
+      ? `Можливі проєкти команди: ${projects.map((p) => `${p.title} (${p.businessGoal})`).join('; ')}`
+      : '',
+    notes ? `Факти та нотатки від кандидата / рекрутера / Read AI: ${notes}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// Універсальний словник додаткових технологій та бізнес-компетенцій (які можуть бути відсутні в 13 базових скілах!)
+const EXTRA_DOMAIN_SKILL_PATTERNS = [
+  { id: 'ext_power_bi', name: 'Power BI & BI-системи', category: 'Analytics', regex: /power\s*bi|bi-систем|дашборд|tableau|looker/i },
+  { id: 'ext_excel_adv', name: 'Excel (Advanced / Моделювання)', category: 'Analytics', regex: /excel|таблиц.*розрахунк|зведен.*таблиц/i },
+  { id: 'ext_budgeting', name: 'Бюджетування та фінансове планування', category: 'Finance & Analytics', regex: /бюджетуван|річн.*бюджет|бюджетн.*модел|фінансов.*прогноз|бюджетн.*відхил/i },
+  { id: 'ext_mgmt_accounting', name: 'Управлінський облік та собівартість', category: 'Finance & Analytics', regex: /управлінськ.*облік|управлінськ.*звітн|собівартіст|робоч.*капітал/i },
+  { id: 'ext_factor_analysis', name: 'Факторний аналіз та консолідація даних', category: 'Analytics', regex: /факторн.*аналіз|консолідац.*даних|контрольн.*звірк|великими масивами даних/i },
+  { id: 'ext_dbt', name: 'dbt (Data Build Tool)', category: 'Data Engineering', regex: /\bdbt\b/i },
+  { id: 'ext_snowflake', name: 'Snowflake / BigQuery / DWH', category: 'Data Engineering', regex: /snowflake|bigquery|redshift|clickhouse|data\s*warehouse|\bdwh\b/i },
+  { id: 'ext_airflow', name: 'Apache Airflow / Orchestration', category: 'Data Engineering', regex: /airflow|prefect|dagster/i },
+  { id: 'ext_spark', name: 'PySpark / Big Data', category: 'Data Engineering', regex: /pyspark|apache\s*spark|databricks/i },
+  { id: 'ext_fastapi', name: 'FastAPI / Django', category: 'Backend', regex: /fastapi|django|flask/i },
+  { id: 'ext_docker_k8s', name: 'Docker & Kubernetes (CI/CD)', category: 'DevOps', regex: /docker|kubernetes|\bk8s\b|ci\/cd|github\s*actions/i },
+  { id: 'ext_cloud', name: 'AWS / GCP / Azure Cloud', category: 'Cloud', regex: /\baws\b|\bgcp\b|\bazure\b|cloud/i }
+];
+
+function slugifySkillId(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яіїєґ]+/gi, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 26);
+  return `vac_skill_${slug || 'custom'}`;
+}
+
+/**
+ * 1. Парсинг вакансії у строгий JSON (Gemini API + розумне очищення DOU/Djinni + універсальна екстракція нових скілів!)
+ * Одразу формує також досьє компанії (з чесним null/N/A, якщо невідомо) та можливі проєкти команди!
+ */
+export async function parseVacancyWithLLM(rawText, availableSkills, availableQuestions, userContext = null) {
+  const preCleaned = cleanVacancyPageNoise(rawText);
+  const cleanText = preCleaned.cleanedText;
+  const model = getGeminiModel(0.1); // Низька температура для максимальної точності екстракції без галюцинацій
 
   if (model) {
     try {
       const skillCatalogText = availableSkills
-        .map((s) => `- ${s.id}: ${s.name} (${s.category}) — ${s.description}`)
+        .map((s) => `- ${s.id}: ${s.name} (${s.category})`)
         .join('\n');
 
-      const prompt = `Ти — експертний технічний рекрутер та AI-парсер ІТ-вакансій.
-Проаналізуй текст вакансії (уважно шукай як прямі згадки технологій, так і непрямо чи хитро сформульовані інженерні вимоги!).
-Зістав вимоги зі списком доступних скілів у нашій БД:
+      const prompt = `Ти — експертний технічний рекрутер і високоточний парсер ІТ/аналітичних вакансій (DOU, Djinni, LinkedIn, Work.ua).
+
+СУВОРІ ПРАВИЛА ПАРСИНГУ (ПРОМТ-ІНЖИНІРИНГ):
+1. ІГНОРУЙ навігацію сайтів, банери опитувань («Зарплатне опитування DOU»), кнопки, перемикачі мов («Українська English»), блоки «Гарячі вакансії», «Схожі вакансії» та футери. Аналізуй ТІЛЬКИ основну вакансію!
+2. НАЗВА ПОЗИЦІЇ (title) та КОМПАНІЯ (company): витягни реальну назву позиції та реальну назву компанії з тексту. Якщо компанії в тексті справді немає — поверни null (НІКОЛИ не вигадуй «Custom Tech Company»).
+3. ОПИС КОМПАНІЇ (companyOverview): якщо в тексті є опис компанії (наприклад, перед вакансією), витягни його; якщо немає і ти не знаєш достовірних фактів — поверни null (чесне N/A).
+4. НАПРЯМОК (track): обери найбільш точний ('Backend Developer' | 'Fullstack Developer' | 'Data Scientist' | 'AI Engineer' | 'Data / Business / Financial Analyst' | інший реальний напрям). НЕ запихай Financial/Business Analyst насильно в Data Scientist, якщо там немає ML/Python!
+5. РІВЕНЬ (seniority) та АНГЛІЙСЬКА (englishLevel): бери ТІЛЬКИ з тексту самої вакансії (напр., 'Trainee / Intern', 'Junior', 'Junior / Middle', 'Middle', 'Senior', або 'Не вказано' якщо відсутньо).
+6. РОЗДІЛЕННЯ СКІЛІВ НА 2 КАТЕГОРІЇ:
+   - "matchedCatalogSkills": ТІЛЬКИ ті скіли зі списку нижче, які СПРАВДІ потрібні для цієї вакансії (явно або непрямо). Якщо жоден не підходить — поверни порожній масив []! НЕ притягуй Python/ML/React штучно!
+   - "extractedNewSkills": УСІ конкретні інструменти, технології та професійні навички з вакансії, яких НЕМАЄ у списку БД (напр., Power BI, Excel, Бюджетування, Управлінський облік, dbt, Snowflake, Airflow, Docker, AWS тощо). Для кожного вкажи mustHave (true/false), weight (0.9-1.0 для must-have, 0.5-0.7 для nice-to-have) і коротку цитату/підставу з тексту!
+7. МОЖЛИВІ ПРОЄКТИ (possibleProjects): згенеруй 3 реалістичні проєкти/задачі цієї команди саме в домені ЦІЄЇ вакансії (для Financial Analyst — бюджетне моделювання, Power BI дашборд витрат, факторний аналіз відхилень тощо!).
+
+Список існуючих скілів у БД:
 ${skillCatalogText}
 
-Поверни СТРОГО валідний JSON об'єкт без markdown-обгорток за такою схемою:
+Попередні структурні підказки (якщо допоможуть):
+- Можлива компанія: ${preCleaned.detectedCompany || 'не визначено'}
+- Можлива позиція: ${preCleaned.detectedTitle || 'не визначено'}
+- Можливий опис компанії: ${preCleaned.detectedCompanyOverview || 'немає'}
+
+Поверни СТРОГО валідний JSON:
 {
-  "title": "Назва позиції",
-  "company": "Назва компанії (або 'Custom Tech Company')",
-  "track": "Один із: 'Backend Developer' | 'Fullstack Developer' | 'Data Scientist' | 'AI Engineer'",
-  "seniority": "Junior | Middle | Senior",
-  "englishLevel": "B1 | B2 | C1",
-  "summary": "Короткий зміст вакансії (1-2 речення українською)",
-  "requiredSkills": [
+  "title": "Точна назва позиції",
+  "company": "Точна назва компанії або null",
+  "track": "Реальний напрямок вакансії",
+  "seniority": "Junior | Middle | Senior | Не вказано",
+  "englishLevel": "B1 | B2 | C1 | Не вказано",
+  "location": "Місто / Remote або null",
+  "summary": "Чіткий структурований зміст вакансії (3-5 речень українською: ключові обов'язки, очікування та специфіка)",
+  "matchedCatalogSkills": [
     {
-      "skillId": "id зі списку доступних скілів",
+      "skillId": "id зі списку БД вище",
+      "mustHave": true,
       "targetScore": 78,
       "weight": 0.95,
-      "implicitReason": "Пояснення, як саме вимога була знайдена в тексті (особливо якщо вона сформульована непрямо)"
+      "implicitReason": "Точне обґрунтування з цитатою з вакансії"
     }
-  ]
+  ],
+  "extractedNewSkills": [
+    {
+      "name": "Назва технології або доменної навички (з великої літери)",
+      "category": "Analytics | Finance | Data Engineering | Backend | Frontend | AI | Cloud | Domain",
+      "mustHave": true,
+      "targetScore": 78,
+      "weight": 0.95,
+      "implicitReason": "Як саме вимога звучить у тексті вакансії"
+    }
+  ],
+  "companyProfile": {
+    "companyOverview": "Опис компанії з тексту або достовірний факт, інакше null",
+    "typicalInterviewFormat": "Згаданий у вакансії формат етапів (тестове/кейс/інтерв'ю) або null",
+    "interviewerSpecialization": "Ймовірна роль інтерв'юера з тексту або null",
+    "openSourceInsights": "Достовірні інсайти з відкритих джерел або null (не вигадуй!)"
+  },
+  "possibleProjects": [
+    {
+      "id": "proj_1",
+      "title": "Реалістичний проєкт/задача команди",
+      "businessGoal": "Бізнес-ціль (1 речення)",
+      "stackOrData": "Інструменти та дані з цієї вакансії",
+      "mainChallenge": "Головний професійний виклик на співбесіді"
+    }
+  ],
+  "trapQuestions": ["Прискіпливе питання по цій вакансії 1", "Питання 2", "Питання 3"],
+  "pitchOptions": ["Варіант самопрезентації під цю вакансію 1", "Варіант 2", "Варіант 3"]
 }
 
-Текст вакансії:
+Очищений текст вакансії:
 """
-${rawText}
+${cleanText.slice(0, 6500)}
 """`;
 
       const result = await model.generateContent(prompt);
-      const parsed = JSON.parse(result.response.text());
-      if (parsed && Array.isArray(parsed.requiredSkills) && parsed.requiredSkills.length > 0) {
-        return enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestions, 'gemini-llm');
+      const parsed = safeParseLlmJson(result.response.text());
+      if (parsed && (parsed.title || preCleaned.detectedTitle)) {
+        const enriched = enrichParsedVacancy(
+          parsed,
+          cleanText,
+          preCleaned,
+          availableSkills,
+          availableQuestions,
+          'gemini-llm'
+        );
+        return enriched;
       }
     } catch (err) {
       console.warn('Gemini vacancy parse fallback triggered:', err.message);
     }
   }
 
-  // Інтелектуальний локальний семантичний парсер (працює миттєво навіть без API-ключа)
-  const textLower = String(rawText || '').toLowerCase();
+  // Розумний локальний семантичний парсер (працює по ОЧИЩЕНОМУ тексту без сміття DOU/Djinni!)
+  const textLower = cleanText.toLowerCase();
   const detectedSkills = [];
 
   for (const rule of SEMANTIC_SKILL_RULES) {
     const skillObj = availableSkills.find((s) => s.id === rule.skillId);
     if (!skillObj) continue;
 
-    const matchedExplicit = rule.explicitKeywords.filter((kw) => textLower.includes(kw));
-    const matchedImplicit = rule.implicitPatterns.find((p) => p.regex.test(rawText));
+    // Для it_english перевіряємо тільки в очищеному тексті (без перемикача мов DOU!)
+    const matchedExplicit = rule.explicitKeywords.filter((kw) => {
+      if (kw === 'english' || kw === 'англійськ') {
+        return /(english|англійськ).{0,25}(b1|b2|c1|intermediate|upper|fluent|рівень|вільн|розмовн)/i.test(cleanText);
+      }
+      return textLower.includes(kw);
+    });
+    const matchedImplicit = rule.implicitPatterns.find((p) => p.regex.test(cleanText));
 
     if (matchedExplicit.length > 0 || matchedImplicit) {
       const isCore = matchedExplicit.length >= 2 || Boolean(matchedImplicit);
       detectedSkills.push({
         skillId: skillObj.id,
         name: skillObj.name,
+        category: skillObj.category,
+        mustHave: isCore,
         targetScore: isCore ? 80 : 75,
-        weight: isCore ? 1.0 : 0.8,
+        weight: isCore ? 0.95 : 0.75,
+        isExternalSkill: false,
         implicitReason: matchedImplicit
-          ? `🧠 LLM-інференс: ${matchedImplicit.reason}`
-          : `Знайдено ключові маркери: ${matchedExplicit.slice(0, 3).join(', ')}`
+          ? `🧠 Семантичний інференс: ${matchedImplicit.reason}`
+          : `Знайдено в тексті: ${matchedExplicit.slice(0, 3).join(', ')}`
       });
     }
   }
 
-  // Завжди включаємо IT English, якщо його ще не додано
-  if (!detectedSkills.some((s) => s.skillId === 'it_english')) {
-    const engSkill = availableSkills.find((s) => s.id === 'it_english');
-    if (engSkill) {
-      detectedSkills.push({
-        skillId: 'it_english',
-        name: engSkill.name,
-        targetScore: 75,
-        weight: 0.7,
-        implicitReason: 'Стандартна вимога технічної комунікації на ІТ-співбесідах'
+  // Витягуємо ТАКОЖ усі скіли поза 13 базовими (Power BI, Excel, Бюджетування, dbt, Snowflake, Docker тощо!)
+  const extractedNewSkills = [];
+  for (const extra of EXTRA_DOMAIN_SKILL_PATTERNS) {
+    if (extra.regex.test(cleanText)) {
+      const niceToHave = new RegExp(`(${extra.regex.source}).{0,40}(перевагою|плюсом|бажано|nice to have)`, 'i').test(
+        cleanText
+      );
+      extractedNewSkills.push({
+        name: extra.name,
+        category: extra.category,
+        mustHave: !niceToHave,
+        targetScore: niceToHave ? 70 : 80,
+        weight: niceToHave ? 0.65 : 0.95,
+        implicitReason: niceToHave
+          ? `Вказано як перевагу / бажаний інструмент у тексті вакансії`
+          : `Пряма вимога в описі обов’язків / очікувань вакансії`
       });
     }
   }
 
-  // Визначення треку за домінуючою категорією скілів
+  // Точне визначення треку по очищеному тексту (без примусового запихування аналітика у Data Scientist!)
   let track = 'Fullstack Developer';
-  if (/rag|llm|ai\s*engineer|prompt|ембеддинг|трансформер|нейрон|агент/i.test(rawText)) {
+  if (/financial\s*analyst|фінансов.*аналіт|бюджетуван|управлінськ.*облік|power\s*bi|business\s*analyst/i.test(cleanText) && !/machine\s*learning|pytorch|xgboost|scikit-learn/i.test(cleanText)) {
+    track = 'Financial / Business Analyst';
+  } else if (/rag|llm|ai\s*engineer|prompt|ембеддинг|трансформер|нейрон|агент/i.test(cleanText)) {
     track = 'AI Engineer';
-  } else if (/data\s*scien|ml|machine\s*learning|pandas|статист|a\/b|прогнозуван|скоринг/i.test(rawText)) {
+  } else if (/data\s*scien|machine\s*learning|pandas|статист|a\/b|прогнозуван.*відток|скоринг/i.test(cleanText)) {
     track = 'Data Scientist';
-  } else if (/backend|бекенд|мікросервіс|highload|node\.js|postgres/i.test(rawText) && !/react|frontend|верстк/i.test(rawText)) {
+  } else if (/backend|бекенд|мікросервіс|highload|node\.js|postgres/i.test(cleanText) && !/react|frontend|верстк/i.test(cleanText)) {
     track = 'Backend Developer';
   }
 
-  // Якщо текст дуже короткий і жоден специфічний скіл не спрацював — підтягуємо базові скіли треку
-  if (detectedSkills.length <= 1) {
-    const fallbackIds =
-      track === 'AI Engineer'
-        ? ['rag_vector_db', 'llm_prompt_eng', 'python_data', 'it_english']
-        : track === 'Data Scientist'
-        ? ['ml_algorithms', 'python_data', 'stats_probability', 'it_english']
-        : track === 'Backend Developer'
-        ? ['nodejs_backend', 'sql_postgres', 'rest_microservices', 'it_english']
-        : ['react_frontend', 'typescript_js', 'nodejs_backend', 'it_english'];
-
-    for (const fid of fallbackIds) {
-      if (!detectedSkills.some((s) => s.skillId === fid)) {
-        const sk = availableSkills.find((x) => x.id === fid);
-        if (sk) {
-          detectedSkills.push({
-            skillId: sk.id,
-            name: sk.name,
-            targetScore: 75,
-            weight: 0.85,
-            implicitReason: `Базова компетенція напрямку ${track}`
-          });
-        }
-      }
-    }
-  }
-
-  const seniority = /senior|сеньйор|lead|5\+\s*рок|4\+\s*years/i.test(rawText)
+  // Рівень seniority визначаємо ТІЛЬКИ по заголовку + тілу вакансії (не зі «Схожих вакансій»!)
+  const seniority = /trainee|intern|стажер/i.test(cleanText)
+    ? 'Trainee / Intern'
+    : /\bsenior\b|сеньйор|\blead\b|5\+\s*рок|4\+\s*years/i.test(cleanText)
     ? 'Senior'
-    : /middle|мідл|2\+\s*рок|2\+\s*years/i.test(rawText)
+    : /\bmiddle\b|мідл|2\+\s*рок|3\+\s*рок|2\+\s*years/i.test(cleanText)
     ? 'Middle'
-    : 'Junior / Middle';
+    : /\bjunior\b|джун|1\+\s*рік/i.test(cleanText)
+    ? 'Junior'
+    : 'Не вказано';
 
-  const englishLevel = /c1|advanced|fluent/i.test(rawText)
+  const englishLevel = /(english|англійськ).{0,25}(c1|advanced|fluent)/i.test(cleanText)
     ? 'C1'
-    : /b2|upper/i.test(rawText)
+    : /(english|англійськ).{0,25}(b2|upper)/i.test(cleanText)
     ? 'B2'
-    : 'B1/B2';
-
-  const firstLine = rawText
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.length > 4 && l.length < 90);
+    : /(english|англійськ).{0,25}(b1|intermediate)/i.test(cleanText)
+    ? 'B1'
+    : 'Не вказано';
 
   const fallbackParsed = {
-    title: firstLine || `${seniority} ${track}`,
-    company: 'Розпізнана Вакансія (LLM JSON Parser)',
+    title: preCleaned.detectedTitle || `${track}`,
+    company: preCleaned.detectedCompany || null,
     track,
     seniority,
     englishLevel,
-    summary: rawText.slice(0, 260).trim(),
-    requiredSkills: detectedSkills
+    location: preCleaned.detectedLocation || null,
+    summary: cleanText.slice(0, 900).trim(),
+    matchedCatalogSkills: detectedSkills,
+    extractedNewSkills,
+    companyProfile: {
+      companyOverview: preCleaned.detectedCompanyOverview || null,
+      typicalInterviewFormat: /тестов.*завдан|case\s*study|live\s*coding/i.test(cleanText)
+        ? 'У тексті вакансії згадано практичне/тестове завдання'
+        : null,
+      interviewerSpecialization: null,
+      openSourceInsights: null
+    }
   };
 
-  return enrichParsedVacancy(fallbackParsed, rawText, availableSkills, availableQuestions, 'hybrid-semantic-llm');
+  const fallbackVacancy = enrichParsedVacancy(
+    fallbackParsed,
+    cleanText,
+    preCleaned,
+    availableSkills,
+    availableQuestions,
+    'hybrid-semantic-llm'
+  );
+  return fallbackVacancy;
 }
 
-function enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestions, parserEngine) {
+function enrichParsedVacancy(parsed, cleanText, preCleaned, availableSkills, availableQuestions, parserEngine) {
   const validSkillsMap = new Map(availableSkills.map((s) => [s.id, s]));
   const normalizedSkills = [];
+  const seenSkillIds = new Set();
 
-  for (const item of parsed.requiredSkills || []) {
+  // 1. Зіставлені скіли з існуючої БД (підтримуємо як новий matchedCatalogSkills, так і старий requiredSkills)
+  const catalogItems = parsed.matchedCatalogSkills || parsed.requiredSkills || [];
+  for (const item of catalogItems) {
     const meta = validSkillsMap.get(item.skillId);
-    if (!meta) continue;
+    if (!meta || seenSkillIds.has(meta.id)) continue;
+    seenSkillIds.add(meta.id);
     normalizedSkills.push({
       skillId: meta.id,
       name: meta.name,
-      targetScore: Math.max(70, Math.min(95, Number(item.targetScore) || 78)),
-      weight: Number(item.weight || 0.9),
-      implicitReason: item.implicitReason || 'Виділено парсером із контексту вакансії'
+      category: meta.category,
+      mustHave: item.mustHave !== false,
+      isExternalSkill: false,
+      targetScore: Math.max(65, Math.min(95, Number(item.targetScore) || 78)),
+      weight: Number(item.weight || (item.mustHave === false ? 0.6 : 0.95)),
+      implicitReason: item.implicitReason || 'Виділено парсером із тексту вакансії'
     });
+  }
+
+  // 2. НОВІ скіли / інструменти з вакансії, яких ще не було в 13 базових скілах (Power BI, Excel, dbt, Бюджетування тощо!)
+  const extractedTools = [];
+  for (const ext of parsed.extractedNewSkills || []) {
+    const cleanName = String(ext?.name || '').trim();
+    if (cleanName.length < 2) continue;
+    // Перевіряємо, чи такий скіл часом вже не додано користувачем у каталог за назвою
+    const existingByName = availableSkills.find(
+      (s) => s.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    const skillId = existingByName ? existingByName.id : slugifySkillId(cleanName);
+    if (seenSkillIds.has(skillId)) continue;
+    seenSkillIds.add(skillId);
+
+    const skillEntry = {
+      skillId,
+      name: existingByName ? existingByName.name : cleanName,
+      category: ext.category || existingByName?.category || 'Domain / Tool',
+      mustHave: ext.mustHave !== false,
+      isExternalSkill: !existingByName,
+      targetScore: Math.max(65, Math.min(95, Number(ext.targetScore) || (ext.mustHave === false ? 70 : 78))),
+      weight: Number(ext.weight || (ext.mustHave === false ? 0.6 : 0.92)),
+      implicitReason: ext.implicitReason || 'Виявлено парсером у вимогах вакансії'
+    };
+    normalizedSkills.push(skillEntry);
+    extractedTools.push(skillEntry);
   }
 
   const skillIdsSet = new Set(normalizedSkills.map((s) => s.skillId));
@@ -297,18 +580,91 @@ function enrichParsedVacancy(parsed, rawText, availableSkills, availableQuestion
     .filter((q) => skillIdsSet.has(q.skillId))
     .map((q) => q.id);
 
+  const cleanCompany = normalizeNullableField(parsed.company) || preCleaned?.detectedCompany || 'Компанія не вказана (N/A)';
+  const cleanTitle = String(parsed.title || preCleaned?.detectedTitle || 'Цільова вакансія').trim();
+  const cleanTrack = String(parsed.track || preCleaned?.detectedCategory || 'Software / Analytics').trim();
+
+  // Збираємо досьє одразу з результату парсингу (без зайвого повторного виклику LLM!)
+  const cp = parsed.companyProfile || {};
+  const companyProfile = {
+    companyOverview: normalizeNullableField(cp.companyOverview) || preCleaned?.detectedCompanyOverview || null,
+    typicalInterviewFormat: normalizeNullableField(cp.typicalInterviewFormat),
+    interviewerSpecialization: normalizeNullableField(cp.interviewerSpecialization),
+    openSourceInsights: normalizeNullableField(cp.openSourceInsights)
+  };
+
+  const possibleProjects =
+    Array.isArray(parsed.possibleProjects) && parsed.possibleProjects.length > 0
+      ? parsed.possibleProjects.slice(0, 4).map((p, i) => ({
+          id: p.id || `proj_${i + 1}`,
+          title: String(p.title || `Проєкт команди ${i + 1}`),
+          businessGoal: String(p.businessGoal || ''),
+          stackOrData: String(p.stackOrData || normalizedSkills.slice(0, 3).map((s) => s.name).join(', ')),
+          mainChallenge: String(p.mainChallenge || '')
+        }))
+      : [
+          {
+            id: 'proj_auto_1',
+            title: `Ключовий напрям: ${cleanTitle}`,
+            businessGoal: `Реалізація основних бізнес-задач позиції «${cleanTitle}» у команді ${cleanCompany}.`,
+            stackOrData: normalizedSkills.slice(0, 4).map((s) => s.name).join(', ') || cleanTrack,
+            mainChallenge: 'Точність аналітики / рішень, якість даних та захист результатів перед стейкхолдерами.'
+          },
+          {
+            id: 'proj_auto_2',
+            title: `Автоматизація звітності та процесів (${cleanTrack})`,
+            businessGoal: 'Підвищення прозорості метрик і скорочення ручної роботи команди.',
+            stackOrData: normalizedSkills.slice(0, 3).map((s) => s.name).join(', ') || cleanTrack,
+            mainChallenge: 'Консолідація даних із різних джерел та контроль граничних випадків.'
+          },
+          {
+            id: 'proj_auto_3',
+            title: `Оптимізація та масштабування ініціатив команди`,
+            businessGoal: 'Оцінка економічного й технічного ефекту нових ініціатив компанії.',
+            stackOrData: normalizedSkills.slice(0, 4).map((s) => s.name).join(', ') || cleanTrack,
+            mainChallenge: 'Обґрунтування компромісів на основі вимірюваних показників.'
+          }
+        ];
+
+  const interviewDossier = {
+    companyName: cleanCompany,
+    engine: parserEngine,
+    companyProfile,
+    possibleProjects,
+    priorityTopics: normalizedSkills.slice(0, 5).map((s) => s.name),
+    pitchOptions:
+      Array.isArray(parsed.pitchOptions) && parsed.pitchOptions.length > 0
+        ? parsed.pitchOptions.slice(0, 4)
+        : [
+            `Підкресліть практичні кейси роботи з ${normalizedSkills.slice(0, 3).map((s) => s.name).join(', ') || cleanTrack} та вимірюваний бізнес-ефект ваших рішень.`,
+            `Пов’яжіть свій досвід із ключовими задачами ролі «${cleanTitle}» у ${cleanCompany}.`
+          ],
+    trapQuestions:
+      Array.isArray(parsed.trapQuestions) && parsed.trapQuestions.length > 0
+        ? parsed.trapQuestions.slice(0, 4)
+        : [
+            `Як ви перевіряєте точність даних та виявляєте розбіжності при роботі з ${normalizedSkills[0]?.name || cleanTrack}?`,
+            `Наведіть приклад, коли ваш аналіз або технічне рішення напряму вплинуло на управлінське рішення бізнесу.`
+          ],
+    userNotes: ''
+  };
+
   return {
     id: `vac_custom_${Date.now()}`,
-    title: parsed.title || 'Цільова ІТ-вакансія',
-    company: parsed.company || 'IT Company',
-    track: parsed.track || 'Fullstack Developer',
-    seniority: parsed.seniority || 'Junior / Middle',
-    englishLevel: parsed.englishLevel || 'B2',
-    description: parsed.summary || rawText.slice(0, 300),
+    title: cleanTitle,
+    company: cleanCompany,
+    track: cleanTrack,
+    seniority: String(parsed.seniority || 'Не вказано').trim(),
+    englishLevel: String(parsed.englishLevel || 'Не вказано').trim(),
+    location: normalizeNullableField(parsed.location) || preCleaned?.detectedLocation || null,
+    description: String(parsed.summary || cleanText.slice(0, 1200)).trim(),
     isCustom: true,
     parserEngine,
     requiredSkills: normalizedSkills,
-    matchedQuestionIds
+    extractedTools,
+    matchedQuestionIds,
+    interviewDossier,
+    userNotes: ''
   };
 }
 
@@ -642,17 +998,20 @@ export async function generateCvSummaryWithLLM({
   const enabledPubs = (cvDraft.publications || []).filter((p) => p.enabled !== false && p.title);
   const enabledAch = (cvDraft.achievements || []).filter((a) => a.enabled !== false && a.text);
 
+  const vacancyFacts = buildVacancyFactsText(targetVacancy);
+
   const model = getGeminiModel();
   if (model) {
     try {
       const prompt = `Ти — Senior Tech Recruiter (як у TechMagic / продуктових ІТ-компаніях).
-Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію.
+Напиши стисле, сильне, action-oriented **Summary** для резюме (3–4 речення, без кліше і води), згенероване СТРОГО на основі заповнених полів кандидата та адаптованого під цільову вакансію і всі зібрані факти про компанію/рекрутера.
 
 ЗАПОВНЕНІ ПОЛЯ КАНДИДАТА:
 - Тайтл: "${headline}"
 - Локація / формат: "${cvDraft.location || 'Не вказано'}"
 - Цільова вакансія: "${targetVacancy?.title || user?.targetRole || ''}" (${targetVacancy?.track || ''}, ${targetVacancy?.seniority || ''})
 - Опис вакансії: "${targetVacancy?.description || ''}"
+${vacancyFacts ? `- Додаткові факти про компанію, проєкти та нотатки рекрутера (ОБОВ'ЯЗКОВО врахуй акценти!):\n${vacancyFacts}\n` : ''}
 - Обрані Hard Skills: ${hardSkills.join(', ') || 'не вказано'}
 - Верифіковані скіли на SkyPrep: ${verifiedSkills.map((s) => `${s.skillName} (${s.effectiveMasteryScore}%)`).join(', ') || 'немає'}
 - Досвід: ${enabledExp.map((e) => `${e.roleTitle} (${e.period}) — ${e.techStack}; ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
@@ -720,6 +1079,137 @@ export async function generateCvSummaryWithLLM({
   return {
     summary: generated.replace(/\s+/g, ' ').trim(),
     engine: 'field-composer-fallback'
+  };
+}
+
+/**
+ * 4.6. Повна адаптація CV під конкретну збережену вакансію (Headline + Summary + ключові слова + релевантні скіли та пет-проєкти)
+ */
+export async function tailorCvForVacancyWithLLM({
+  user,
+  targetVacancy,
+  cvDraft = {},
+  verifiedSkills = []
+}) {
+  const allHardSkills = [...new Set([
+    ...(cvDraft.includedHardSkills || []),
+    ...(verifiedSkills || []).map((s) => s.skillName),
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name)
+  ])].filter(Boolean);
+
+  const allPetProjects = Array.isArray(cvDraft.petProjects) ? cvDraft.petProjects : [];
+  const vacancyFacts = buildVacancyFactsText(targetVacancy);
+  const baseKeywords = [
+    ...(targetVacancy?.requiredSkills || []).map((rs) => rs.name),
+    ...(targetVacancy?.requiredSkills || [])
+      .map((rs) => rs.name.split(/[&,(]/)[0].trim())
+      .filter((w) => w.length >= 2),
+    targetVacancy?.track
+  ].filter(Boolean);
+
+  const model = getGeminiModel();
+  if (model && targetVacancy) {
+    try {
+      const prompt = `Ти — Senior Tech Recruiter та ATS-експерт. Адаптуй резюме кандидата СТРОГО під конкретну вакансію, використовуючи реальні дані кандидата та ВСІ зібрані факти про компанію, можливі проєкти й нотатки з попередніх співбесід (нічого не вигадуй про досвід кандидата!).
+
+ЦІЛЬОВА ВАКАНСІЯ:
+- Назва: "${targetVacancy.title}" (${targetVacancy.seniority || ''}, ${targetVacancy.track || ''})
+- Компанія: "${targetVacancy.company || ''}"
+- Опис вакансії: "${String(targetVacancy.description || '').slice(0, 1800)}"
+- Вимоги вакансії: ${(targetVacancy.requiredSkills || []).map((rs) => `${rs.name} (${rs.implicitReason || ''})`).join('; ')}
+${vacancyFacts ? `\nНАКОПИЧЕНІ ФАКТИ ПРО КОМПАНІЮ, ПРОЄКТИ ТА НОТАТКИ РЕКРУТЕРА (ОБОВ'ЯЗКОВО врахуй при підборі акцентів і ключових слів!):\n${vacancyFacts}\n` : ''}
+
+ПРОФІЛЬ І ПОЛЯ КАНДИДАТА:
+- Поточний тайтл: "${cvDraft.headline || user?.targetRole || ''}"
+- Доступні Hard Skills кандидата: ${allHardSkills.join(', ')}
+- Досвід: ${(cvDraft.experienceItems || []).map((e) => `${e.roleTitle} (${e.techStack}): ${e.bulletsText || ''}`).join(' | ') || 'не вказано'}
+- Pet-проєкти кандидата (id + назва + стек): ${allPetProjects.map((p) => `[${p.id}] ${p.title} (${p.techStack}) — ${p.description}`).join(' | ') || 'немає'}
+- Освіта: ${(cvDraft.educationItems || []).map((e) => e.text).join('; ') || 'не вказано'}
+- Мови: ${(cvDraft.languages || []).map((l) => `${l.name} (${l.level})`).join(', ') || user?.englishLevel || 'B2'}
+
+Поверни СТРОГО JSON:
+{
+  "headline": "Точний ATS-тайтл під цю вакансію (напр., 'Data Science Intern | ML & Predictive Analytics')",
+  "summary": "Сильне 3-4 речення Summary англійською під цю вакансію з ключовими словами та фактами кандидата",
+  "selectedHardSkills": ["Тільки найрелевантніші скіли зі списку кандидата під цю вакансію (5-10 шт.)"],
+  "selectedPetProjectIds": ["id пет-проєктів кандидата, які найбільше підходять під вакансію"],
+  "vacancyKeywords": ["8-14 точних ключових слів/технологій із вакансії для жирного виділення в CV"]
+}`;
+
+      const result = await model.generateContent(prompt);
+      const parsed = JSON.parse(result.response.text());
+      if (parsed?.headline && parsed?.summary) {
+        const validPetIds = new Set(allPetProjects.map((p) => p.id));
+        const chosenPetIds = Array.isArray(parsed.selectedPetProjectIds)
+          ? parsed.selectedPetProjectIds.filter((id) => validPetIds.has(id))
+          : allPetProjects.map((p) => p.id);
+
+        return {
+          headline: String(parsed.headline).trim(),
+          summary: String(parsed.summary).trim(),
+          selectedHardSkills:
+            Array.isArray(parsed.selectedHardSkills) && parsed.selectedHardSkills.length > 0
+              ? parsed.selectedHardSkills.map((s) => String(s).trim()).filter(Boolean)
+              : allHardSkills.slice(0, 8),
+          selectedPetProjectIds:
+            chosenPetIds.length > 0 ? chosenPetIds : allPetProjects.slice(0, 2).map((p) => p.id),
+          vacancyKeywords: [
+            ...new Set([
+              ...(Array.isArray(parsed.vacancyKeywords) ? parsed.vacancyKeywords : []),
+              ...baseKeywords
+            ])
+          ].filter(Boolean),
+          engine: 'gemini-llm'
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini CV vacancy tailor fallback:', err.message);
+    }
+  }
+
+  // Детермінований фолбек адаптації під конкретну вакансію (враховує і факти компанії + нотатки рекрутера!)
+  const vacTextLower = `${targetVacancy?.title || ''} ${targetVacancy?.description || ''} ${vacancyFacts} ${baseKeywords.join(' ')}`.toLowerCase();
+  const matchedSkills = allHardSkills.filter((sk) => {
+    const token = sk.split(/[&,(]/)[0].trim().toLowerCase();
+    return token.length >= 2 && vacTextLower.includes(token);
+  });
+  const finalSkills = matchedSkills.length >= 3 ? matchedSkills : allHardSkills.slice(0, 8);
+
+  const matchedPets = allPetProjects
+    .filter((p) => {
+      const stackText = `${p.techStack || ''} ${p.title || ''} ${p.description || ''}`.toLowerCase();
+      return (
+        baseKeywords.some((kw) => kw.length >= 2 && stackText.includes(kw.toLowerCase())) ||
+        matchedSkills.some((sk) => stackText.includes(sk.split(/[&,(]/)[0].trim().toLowerCase()))
+      );
+    })
+    .map((p) => p.id);
+  const finalPetIds = matchedPets.length > 0 ? matchedPets : allPetProjects.slice(0, 2).map((p) => p.id);
+
+  // Витягуємо додаткові ключові слова з нотаток рекрутера / фактів компанії, якщо вони є у скілах кандидата
+  const extraMatchedKeywords = matchedSkills.filter((s) => !baseKeywords.includes(s));
+
+  const summaryOut = await generateCvSummaryWithLLM({
+    user,
+    targetVacancy,
+    cvDraft: {
+      ...cvDraft,
+      headline: targetVacancy?.title || cvDraft.headline,
+      includedHardSkills: finalSkills,
+      petProjects: allPetProjects.map((p) => ({ ...p, enabled: finalPetIds.includes(p.id) }))
+    },
+    verifiedSkills
+  });
+
+  return {
+    headline: targetVacancy
+      ? `${targetVacancy.title} | ${targetVacancy.seniority || user?.seniority || 'Junior'}`
+      : cvDraft.headline,
+    summary: summaryOut.summary,
+    selectedHardSkills: finalSkills,
+    selectedPetProjectIds: finalPetIds,
+    vacancyKeywords: [...new Set([...baseKeywords, ...extraMatchedKeywords])],
+    engine: 'adaptive-vacancy-matcher'
   };
 }
 

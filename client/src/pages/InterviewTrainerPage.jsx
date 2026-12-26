@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import SkillSelectorChips from '../components/SkillSelectorChips.jsx';
+import VacancySelect from '../components/VacancySelect.jsx';
 import { apiFetch } from '../services/api.js';
 
 const NOTES_STORAGE_KEY = 'skyprep_interview_notes';
@@ -9,6 +10,7 @@ export default function InterviewTrainerPage({
   appData,
   sessionConfig,
   onUpdateSessionConfig,
+  onSelectVacancy,
   onRefresh
 }) {
   const { user, questions = [], vacancies = [], userSkills = [], skillsCatalog = [], activeVacancyId } = appData;
@@ -43,7 +45,9 @@ export default function InterviewTrainerPage({
   const [caseError, setCaseError] = useState(null);
 
   const savedInterviewNotes =
-    typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : '';
+    activeVacancy?.userNotes ||
+    activeVacancy?.interviewDossier?.userNotes ||
+    (typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : '');
 
   // Синхронізуємо стартовий набір скілів при зміні активної вакансії
   useEffect(() => {
@@ -279,7 +283,16 @@ export default function InterviewTrainerPage({
             </h1>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <VacancySelect
+              vacancies={vacancies}
+              value={activeVacancy?.id || ''}
+              onChange={(vacId) => {
+                if (onSelectVacancy) onSelectVacancy(vacId);
+                setCurrentIndex(0);
+              }}
+              style={{ padding: '7px 11px', fontSize: '0.82rem', maxWidth: '280px' }}
+            />
             <button
               type="button"
               className={mode === 'full_interview' ? 'btn-primary' : 'btn-secondary'}
