@@ -356,80 +356,112 @@ export async function seedSupabaseDatabase(initialState = createInitialState()) 
  */
 export async function initDatabase() {
   if (!supabaseClient) {
-    dbStatus.mode = 'Local JSON Storage';
+    dbStatus.mode = config.supabaseConfigWarning
+      ? 'Local JSON Storage (Invalid SUPABASE_URL)'
+      : 'Local JSON Storage';
     dbStatus.supabaseConnected = false;
-    dbStatus.error = null;
+    dbStatus.error = config.supabaseConfigWarning || null;
+    if (config.supabaseConfigWarning) {
+      console.warn(`⚠️ ${config.supabaseConfigWarning}`);
+    }
     return loadLocalDb();
   }
 
-  try {
-    const { data: existingSkills, error: probeError } = await supabaseClient
-      .from('skills')
-      .select('id')
-      .limit(1);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { data: existingSkills, error: probeError } = await supabaseClient
+        .from('skills')
+        .select('id')
+        .limit(1);
 
-    if (probeError) {
-      throw new Error(probeError.message);
+      if (probeError) {
+        throw new Error(probeError.message);
+      }
+
+      // Якщо таблиця skills порожня — автоматично наповнюємо БД початковими даними
+      if (!existingSkills || existingSkills.length === 0) {
+        console.log('🌱 Supabase порожній — виконуємо початкове наповнення таблиць (seed)...');
+        await seedSupabaseDatabase();
+      }
+
+      const [usersRes, skillsRes, userSkillsRes, vacanciesRes, questionsRes, weeklyRes, sessionsRes] =
+        await Promise.all([
+          supabaseClient.from('users').select('*'),
+          supabaseClient.from('skills').select('*'),
+          supabaseClient.from('user_skills').select('*'),
+          supabaseClient.from('vacancies').select('*').order('created_at', { ascending: false }),
+          supabaseClient.from('questions').select('*'),
+          supabaseClient.from('weekly_history').select('*').order('sort_order', { ascending: true }),
+          supabaseClient
+            .from('interview_sessions')
+            .select('*')
+            .order('created_at', { ascending: true })
+        ]);
+
+      const firstError = [
+        usersRes.error,
+        skillsRes.error,
+        userSkillsRes.error,
+        vacanciesRes.error,
+        questionsRes.error,
+        weeklyRes.error,
+        sessionsRes.error
+      ].find(Boolean);
+
+      if (firstError) {
+        throw new Error(firstError.message);
+      }
+
+      const loaded = {
+        users: (usersRes.data || []).map(fromDbUser),
+        skills: (skillsRes.data || []).map(fromDbSkill),
+        userSkills: (userSkillsRes.data || []).map(fromDbUserSkill),
+        vacancies: (vacanciesRes.data || []).map(fromDbVacancy),
+        questions: (questionsRes.data || []).map(fromDbQuestion),
+        weeklyHistory: (weeklyRes.data || []).map(fromDbWeeklyRow),
+        interviewSessions: (sessionsRes.data || []).map(fromDbSession)
+      };
+
+      // Додаємо нові базові питання з SEED_QUESTIONS, якщо їх ще немає в БД (не чіпаючи дані користувачів)
+      const existingQIds = new Set(loaded.questions.map((q) => q.id));
+      const missingSeedQuestions = SEED_QUESTIONS.filter((q) => !existingQIds.has(q.id));
+      if (missingSeedQuestions.length > 0) {
+        const { error: qSeedErr } = await supabaseClient
+          .from('questions')
+          .upsert(missingSeedQuestions.map(toDbQuestion));
+        if (!qSeedErr) {
+          loaded.questions.push(...missingSeedQuestions);
+        }
+      }
+
+      dbStatus.mode = 'Supabase Cloud (PostgreSQL)';
+      dbStatus.supabaseConnected = true;
+      dbStatus.error = null;
+      console.log(
+        `✅ Підключено до Supabase PostgreSQL (users: ${loaded.users.length}, skills: ${loaded.skills.length}, vacancies: ${loaded.vacancies.length}, questions: ${loaded.questions.length})`
+      );
+      return loaded;
+    } catch (err) {
+      lastErr = err;
+      const causeCode = err?.cause?.code || err?.cause?.message || '';
+      const detailedMsg = causeCode ? `${err.message} (${causeCode})` : err.message;
+      console.warn(`⚠️ Спроба ${attempt}/3 підключення до Supabase не вдалася: ${detailedMsg}`);
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, attempt * 1500));
+      }
     }
-
-    // Якщо таблиця skills порожня — автоматично наповнюємо БД початковими даними
-    if (!existingSkills || existingSkills.length === 0) {
-      console.log('🌱 Supabase порожній — виконуємо початкове наповнення таблиць (seed)...');
-      await seedSupabaseDatabase();
-    }
-
-    const [usersRes, skillsRes, userSkillsRes, vacanciesRes, questionsRes, weeklyRes, sessionsRes] =
-      await Promise.all([
-        supabaseClient.from('users').select('*'),
-        supabaseClient.from('skills').select('*'),
-        supabaseClient.from('user_skills').select('*'),
-        supabaseClient.from('vacancies').select('*').order('created_at', { ascending: false }),
-        supabaseClient.from('questions').select('*'),
-        supabaseClient.from('weekly_history').select('*').order('sort_order', { ascending: true }),
-        supabaseClient
-          .from('interview_sessions')
-          .select('*')
-          .order('created_at', { ascending: true })
-      ]);
-
-    const firstError = [
-      usersRes.error,
-      skillsRes.error,
-      userSkillsRes.error,
-      vacanciesRes.error,
-      questionsRes.error,
-      weeklyRes.error,
-      sessionsRes.error
-    ].find(Boolean);
-
-    if (firstError) {
-      throw new Error(firstError.message);
-    }
-
-    const loaded = {
-      users: (usersRes.data || []).map(fromDbUser),
-      skills: (skillsRes.data || []).map(fromDbSkill),
-      userSkills: (userSkillsRes.data || []).map(fromDbUserSkill),
-      vacancies: (vacanciesRes.data || []).map(fromDbVacancy),
-      questions: (questionsRes.data || []).map(fromDbQuestion),
-      weeklyHistory: (weeklyRes.data || []).map(fromDbWeeklyRow),
-      interviewSessions: (sessionsRes.data || []).map(fromDbSession)
-    };
-
-    dbStatus.mode = 'Supabase Cloud (PostgreSQL)';
-    dbStatus.supabaseConnected = true;
-    dbStatus.error = null;
-    console.log(
-      `✅ Підключено до Supabase PostgreSQL (users: ${loaded.users.length}, skills: ${loaded.skills.length}, vacancies: ${loaded.vacancies.length}, questions: ${loaded.questions.length})`
-    );
-    return loaded;
-  } catch (err) {
-    console.warn(`⚠️ Supabase недоступний (${err.message}), працюємо в локальному режимі.`);
-    dbStatus.mode = 'Local JSON Storage (Supabase fallback)';
-    dbStatus.supabaseConnected = false;
-    dbStatus.error = err.message;
-    return loadLocalDb();
   }
+
+  const causeCode = lastErr?.cause?.code || lastErr?.cause?.message || '';
+  const finalError = causeCode
+    ? `${lastErr?.message || 'Supabase error'} (${causeCode})`
+    : lastErr?.message || 'Supabase недоступний';
+  console.warn(`⚠️ Supabase недоступний (${finalError}), працюємо в локальному режимі.`);
+  dbStatus.mode = 'Local JSON Storage (Supabase fallback)';
+  dbStatus.supabaseConnected = false;
+  dbStatus.error = finalError;
+  return loadLocalDb();
 }
 
 export async function syncUserToSupabase(user) {
