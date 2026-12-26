@@ -19,9 +19,10 @@ export default function CvAndReportsPage({ appData }) {
 
   const skillNameById = new Map(skillsCatalog.map((s) => [s.id, s.name]));
   const modeLabelMap = {
-    full_interview: '🎯 Повна співбесіда',
+    full_interview: '📝 Тренування',
+    case_study: '📊 Бізнес-кейс',
     seasonal_reverify: '🔄 Сезонний тест',
-    recruiter_meet: '🎙️ Голосовий міт'
+    recruiter_meet: '🎥 Співбесіда (Міт)'
   };
 
   const generatedCv = cvData?.generatedCv || {};

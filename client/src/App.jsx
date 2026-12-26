@@ -230,13 +230,13 @@ function AppContent() {
             to="/interview"
             className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
           >
-            🎯 Співбесіда
+            📝 Тренування
           </NavLink>
           <NavLink
             to="/meet"
             className={({ isActive }) => `nav-link-item ${isActive ? 'active' : ''}`}
           >
-            🎥 Міт
+            🎥 Співбесіда
           </NavLink>
           <NavLink
             to="/roadmap"
