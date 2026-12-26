@@ -2,11 +2,27 @@ import React, { useState } from 'react';
 import SkillFlagCard from '../components/SkillFlagCard.jsx';
 
 export default function CvAndReportsPage({ appData }) {
-  const { user, userSkills = [], cvData, vacancies = [], activeVacancyId, activeAnalysis } = appData;
+  const {
+    user,
+    userSkills = [],
+    skillsCatalog = [],
+    cvData,
+    vacancies = [],
+    activeVacancyId,
+    activeAnalysis,
+    interviewHistory = []
+  } = appData;
   const [customSummary, setCustomSummary] = useState('');
 
   const targetVacancy =
     vacancies.find((v) => v.id === activeVacancyId) || vacancies[0];
+
+  const skillNameById = new Map(skillsCatalog.map((s) => [s.id, s.name]));
+  const modeLabelMap = {
+    full_interview: '🎯 Повна співбесіда',
+    seasonal_reverify: '🔄 Сезонний тест',
+    recruiter_meet: '🎙️ Голосовий міт'
+  };
 
   const generatedCv = cvData?.generatedCv || {};
   const recommendations = cvData?.recommendations || [];
@@ -195,7 +211,7 @@ export default function CvAndReportsPage({ appData }) {
       </div>
 
       {/* Нижній блок: Офіційна звітна форма підтверджених скілів із флажками (Місце #5 <SkillFlagCard />) */}
-      <div className="glass-card">
+      <div className="glass-card" style={{ marginBottom: '20px' }}>
         <div className="page-header-row" style={{ marginBottom: '14px' }}>
           <div style={{ minWidth: 0 }}>
             <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
@@ -226,6 +242,132 @@ export default function CvAndReportsPage({ appData }) {
             />
           ))}
         </div>
+      </div>
+
+      {/* Звітна форма #3: Журнал пройдених співбесід та тренувань */}
+      <div className="glass-card">
+        <div className="page-header-row" style={{ marginBottom: '14px' }}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
+              📋 Журнал пройдених співбесід та тренувань
+            </h3>
+            <p style={{ margin: '3px 0 0', fontSize: '0.82rem', color: 'var(--slate-500)' }}>
+              Останні зафіксовані відповіді в тренажері та голосовому міті з рекрутером ({interviewHistory.length})
+            </p>
+          </div>
+        </div>
+
+        {interviewHistory.length === 0 ? (
+          <div
+            style={{
+              padding: '14px 16px',
+              borderRadius: '12px',
+              background: 'var(--sky-50)',
+              border: '1px dashed var(--sky-300)',
+              fontSize: '0.86rem',
+              color: 'var(--slate-700)'
+            }}
+          >
+            Журнал поки порожній. Пройдіть хоча б одне питання в <strong>Тренажері</strong> або раунд у{' '}
+            <strong>Міті з рекрутером</strong> — результати, оцінка та зміна флажка автоматично з’являться у цьому звіті.
+          </div>
+        ) : (
+          <div style={{ width: '100%', overflowX: 'auto' }}>
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                fontSize: '0.84rem',
+                minWidth: '560px'
+              }}
+            >
+              <thead>
+                <tr
+                  style={{
+                    borderBottom: '2px solid var(--sky-300)',
+                    textAlign: 'left',
+                    color: 'var(--sky-800)'
+                  }}
+                >
+                  <th style={{ padding: '8px 10px' }}>Дата</th>
+                  <th style={{ padding: '8px 10px' }}>Режим</th>
+                  <th style={{ padding: '8px 10px' }}>Скіл</th>
+                  <th style={{ padding: '8px 10px' }}>Оцінка</th>
+                  <th style={{ padding: '8px 10px' }}>Зміна флажка / Концепти</th>
+                </tr>
+              </thead>
+              <tbody>
+                {interviewHistory.map((item) => {
+                  const detail = Array.isArray(item.results) ? item.results[0] || {} : {};
+                  const delta = detail.deltaMastery;
+                  const hits = Array.isArray(detail.mentionedConcepts) ? detail.mentionedConcepts : [];
+                  const misses = Array.isArray(detail.missedConcepts) ? detail.missedConcepts : [];
+                  const scoreVal = Number(item.score || 0);
+                  const pillClass =
+                    scoreVal >= 75 ? 'verified' : scoreVal >= 50 ? 'claimed' : 'needs_reverification';
+                  const formattedDate = item.createdAt
+                    ? new Date(item.createdAt).toLocaleString('uk-UA', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })
+                    : '—';
+
+                  return (
+                    <tr
+                      key={item.id}
+                      style={{
+                        borderBottom: '1px solid var(--sky-200)',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      <td style={{ padding: '10px', whiteSpace: 'nowrap', color: 'var(--slate-500)' }}>
+                        {formattedDate}
+                      </td>
+                      <td style={{ padding: '10px', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                        {modeLabelMap[item.mode] || item.mode}
+                      </td>
+                      <td style={{ padding: '10px', fontWeight: 700, color: 'var(--heading-color)' }}>
+                        {skillNameById.get(item.skillId) || item.skillId || '—'}
+                      </td>
+                      <td style={{ padding: '10px' }}>
+                        <span className={`status-pill ${pillClass}`} style={{ fontSize: '0.78rem' }}>
+                          {scoreVal}%
+                        </span>
+                      </td>
+                      <td style={{ padding: '10px' }}>
+                        {typeof delta === 'number' && (
+                          <div
+                            style={{
+                              fontWeight: 700,
+                              marginBottom: '4px',
+                              color: delta >= 0 ? 'var(--emerald-600)' : 'var(--rose-600)'
+                            }}
+                          >
+                            Флажок: {delta >= 0 ? `+${delta}%` : `${delta}%`}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                          {hits.slice(0, 3).map((c) => (
+                            <span key={`h-${c}`} className="concept-tag hit" style={{ fontSize: '0.72rem' }}>
+                              ✅ {c}
+                            </span>
+                          ))}
+                          {misses.slice(0, 2).map((c) => (
+                            <span key={`m-${c}`} className="concept-tag missed" style={{ fontSize: '0.72rem' }}>
+                              ❌ {c}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
