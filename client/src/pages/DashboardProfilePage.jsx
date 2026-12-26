@@ -18,7 +18,20 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
   const [customSkillName, setCustomSkillName] = useState('');
   const [customSkillCategory, setCustomSkillCategory] = useState('Custom');
   const [isAddingCustomSkill, setIsAddingCustomSkill] = useState(false);
+  const [skillPendingDelete, setSkillPendingDelete] = useState(null);
+  const [isDeletingSkill, setIsDeletingSkill] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
+
+  useEffect(() => {
+    if (!skillPendingDelete) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !isDeletingSkill) {
+        setSkillPendingDelete(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [skillPendingDelete, isDeletingSkill]);
 
   useEffect(() => {
     if (user) {
@@ -97,6 +110,26 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
       setStatusMessage('Помилка створення власного скіла: ' + err.message);
     } finally {
       setIsAddingCustomSkill(false);
+    }
+  };
+
+  const handleConfirmDeleteSkill = async () => {
+    if (!skillPendingDelete) return;
+    setIsDeletingSkill(true);
+    try {
+      const data = await apiFetch(
+        `/api/skills/${encodeURIComponent(skillPendingDelete.skillId)}`,
+        { method: 'DELETE' }
+      );
+      onRefresh(data);
+      setStatusMessage(
+        `Скіл «${data.removedSkillName || skillPendingDelete.skillName}» видалено з вашого профілю.`
+      );
+      setSkillPendingDelete(null);
+    } catch (err) {
+      setStatusMessage('Помилка видалення скіла: ' + err.message);
+    } finally {
+      setIsDeletingSkill(false);
     }
   };
 
@@ -210,83 +243,16 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
         </div>
       )}
 
-      {/* Основна сітка: Профіль ліворуч, Скіли праворуч */}
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <div className="glass-card">
-          <div style={{ marginBottom: '14px' }}>
-            <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>👤 Профіль кандидата</h3>
-            <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--slate-500)' }}>
-              {user?.email}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      {/* Блок 1: Профіль кандидата — на всю ширину */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div className="glass-card" style={{ width: '100%' }}>
+          <div className="page-header-row" style={{ marginBottom: '14px' }}>
             <div>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Ім’я</label>
-              <input
-                className="input-field"
-                value={profileForm.name}
-                onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
-              />
+              <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>👤 Профіль кандидата</h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--slate-500)' }}>
+                {user?.email}
+              </p>
             </div>
-
-            <div className="form-grid-3">
-              <div>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Напрямок</label>
-                <select
-                  className="select-field"
-                  value={profileForm.targetRole}
-                  onChange={(e) => setProfileForm({ ...profileForm, targetRole: e.target.value })}
-                >
-                  <option value="Backend Developer">Backend Developer</option>
-                  <option value="Fullstack Developer">Fullstack Developer</option>
-                  <option value="Data Scientist">Data Scientist</option>
-                  <option value="AI Engineer">AI Engineer</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Грейд</label>
-                <select
-                  className="select-field"
-                  value={profileForm.seniority}
-                  onChange={(e) => setProfileForm({ ...profileForm, seniority: e.target.value })}
-                >
-                  <option value="Junior">Junior</option>
-                  <option value="Junior / Middle">Junior / Middle</option>
-                  <option value="Middle">Middle</option>
-                  <option value="Senior">Senior</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>English</label>
-                <select
-                  className="select-field"
-                  value={profileForm.englishLevel}
-                  onChange={(e) => setProfileForm({ ...profileForm, englishLevel: e.target.value })}
-                >
-                  <option value="B1">B1</option>
-                  <option value="B1/B2">B1/B2</option>
-                  <option value="B2">B2</option>
-                  <option value="C1">C1</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Про себе / Навички з резюме
-              </label>
-              <textarea
-                className="textarea-field"
-                rows={3}
-                placeholder="Напишіть технології, з якими працювали..."
-                value={profileForm.bio}
-                onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
-              />
-            </div>
-
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -303,123 +269,264 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
                 ✨ Розпізнати скіли з тексту
               </button>
             </div>
+          </div>
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--sky-200)', margin: '6px 0' }} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div className="grid-2">
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Ім’я</label>
+                <input
+                  className="input-field"
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                />
+              </div>
 
-            <div>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                Додати скіл із каталогу
-              </label>
-              <div className="inline-action-row" style={{ marginTop: '6px' }}>
-                <select
-                  className="select-field"
-                  style={{ flex: '1 1 200px' }}
-                  value={selectedNewSkillId}
-                  onChange={(e) => setSelectedNewSkillId(e.target.value)}
-                >
-                  <option value="">Оберіть скіл...</option>
-                  {unclaimedSkills.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.category}] {s.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={!selectedNewSkillId}
-                  onClick={handleClaimSkill}
-                >
-                  + Додати
-                </button>
+              <div className="form-grid-3">
+                <div>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Напрямок</label>
+                  <select
+                    className="select-field"
+                    value={profileForm.targetRole}
+                    onChange={(e) => setProfileForm({ ...profileForm, targetRole: e.target.value })}
+                  >
+                    <option value="Backend Developer">Backend Developer</option>
+                    <option value="Fullstack Developer">Fullstack Developer</option>
+                    <option value="Data Scientist">Data Scientist</option>
+                    <option value="AI Engineer">AI Engineer</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Грейд</label>
+                  <select
+                    className="select-field"
+                    value={profileForm.seniority}
+                    onChange={(e) => setProfileForm({ ...profileForm, seniority: e.target.value })}
+                  >
+                    <option value="Junior">Junior</option>
+                    <option value="Junior / Middle">Junior / Middle</option>
+                    <option value="Middle">Middle</option>
+                    <option value="Senior">Senior</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>English</label>
+                  <select
+                    className="select-field"
+                    value={profileForm.englishLevel}
+                    onChange={(e) => setProfileForm({ ...profileForm, englishLevel: e.target.value })}
+                  >
+                    <option value="B1">B1</option>
+                    <option value="B1/B2">B1/B2</option>
+                    <option value="B2">B2</option>
+                    <option value="C1">C1</option>
+                  </select>
+                </div>
               </div>
             </div>
 
-            <form onSubmit={handleCreateCustomSkill}>
+            <div>
               <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                ✨ Або створити власний скіл (будь-яка технологія)
+                Про себе / Навички з резюме
               </label>
-              <div className="inline-action-row" style={{ marginTop: '6px' }}>
-                <input
-                  type="text"
-                  className="input-field"
-                  style={{ flex: '1 1 180px' }}
-                  placeholder="Напр., dbt, Snowflake, Power BI, FastAPI..."
-                  value={customSkillName}
-                  onChange={(e) => setCustomSkillName(e.target.value)}
-                />
-                <select
-                  className="select-field"
-                  style={{ flex: '0 1 140px' }}
-                  value={customSkillCategory}
-                  onChange={(e) => setCustomSkillCategory(e.target.value)}
-                >
-                  <option value="Custom">Власний</option>
-                  <option value="Data Science">Data Science</option>
-                  <option value="AI Engineering">AI Engineering</option>
-                  <option value="Backend">Backend</option>
-                  <option value="Fullstack">Fullstack</option>
-                  <option value="IT English">IT English</option>
-                </select>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={isAddingCustomSkill || customSkillName.trim().length < 2}
-                >
-                  {isAddingCustomSkill ? '⏳...' : '+ Створити'}
-                </button>
+              <textarea
+                className="textarea-field"
+                rows={3}
+                placeholder="Напишіть технології, з якими працювали..."
+                value={profileForm.bio}
+                onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+              />
+            </div>
+
+            <hr style={{ border: 'none', borderTop: '1px solid var(--sky-200)', margin: '2px 0' }} />
+
+            <div className="grid-2" style={{ alignItems: 'end' }}>
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                  Додати скіл із каталогу
+                </label>
+                <div className="inline-action-row" style={{ marginTop: '6px' }}>
+                  <select
+                    className="select-field"
+                    style={{ flex: '1 1 200px' }}
+                    value={selectedNewSkillId}
+                    onChange={(e) => setSelectedNewSkillId(e.target.value)}
+                  >
+                    <option value="">Оберіть скіл...</option>
+                    {unclaimedSkills.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        [{s.category}] {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!selectedNewSkillId}
+                    onClick={handleClaimSkill}
+                  >
+                    + Додати
+                  </button>
+                </div>
               </div>
-            </form>
+
+              <form onSubmit={handleCreateCustomSkill}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                  ✨ Або створити власний скіл (будь-яка технологія)
+                </label>
+                <div className="inline-action-row" style={{ marginTop: '6px' }}>
+                  <input
+                    type="text"
+                    className="input-field"
+                    style={{ flex: '1 1 180px' }}
+                    placeholder="Напр., dbt, Snowflake, Power BI, FastAPI..."
+                    value={customSkillName}
+                    onChange={(e) => setCustomSkillName(e.target.value)}
+                  />
+                  <select
+                    className="select-field"
+                    style={{ flex: '0 1 140px' }}
+                    value={customSkillCategory}
+                    onChange={(e) => setCustomSkillCategory(e.target.value)}
+                  >
+                    <option value="Custom">Власний</option>
+                    <option value="Data Science">Data Science</option>
+                    <option value="AI Engineering">AI Engineering</option>
+                    <option value="Backend">Backend</option>
+                    <option value="Fullstack">Fullstack</option>
+                    <option value="IT English">IT English</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={isAddingCustomSkill || customSkillName.trim().length < 2}
+                  >
+                    {isAddingCustomSkill ? '⏳...' : '+ Створити'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
 
-        {/* Блок 2: Мої скіли */}
-        <div className="glass-card">
-          <div style={{ marginBottom: '12px' }}>
-            <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>🚩 Мої скіли</h3>
-            <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--slate-500)' }}>
-              Поріг затвердження — 75%
-            </p>
+        {/* Блок 2: Мої скіли — на всю ширину, у 2 колонки */}
+        <div className="glass-card" style={{ width: '100%' }}>
+          <div className="page-header-row" style={{ marginBottom: '14px' }}>
+            <div>
+              <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
+                🚩 Мої скіли ({userSkills.length})
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--slate-500)' }}>
+                Поріг затвердження — 75% • Скіли можна практикувати або видалити з профілю
+              </p>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {userSkills.map((sk) => (
-              <SkillFlagCard
-                key={sk.id}
-                skillName={sk.skillName}
-                category={sk.category}
-                masteryScore={sk.effectiveMasteryScore}
-                approvalThreshold={sk.approvalThreshold}
-                status={sk.effectiveStatus}
-                forgottenPoints={sk.forgottenPoints}
-                seasonConfirmations={sk.seasonConfirmations}
-                daysUntilSeasonExpiry={sk.daysUntilSeasonExpiry}
-                passedTest={sk.passedTest}
-                passedTheory={sk.passedTheory}
-                passedCoding={sk.passedCoding}
-                knowledgeGaps={sk.knowledgeGaps}
-                actionLabel={
-                  sk.effectiveStatus === 'needs_reverification'
-                    ? '🔄 Сезонний тест'
-                    : sk.effectiveStatus === 'verified'
-                    ? '⚡ Практикувати'
-                    : '🎯 Підтвердити'
-                }
-                onAction={() => {
-                  onStartSkillSession({
-                    skillId: sk.skillId,
-                    mode:
-                      sk.effectiveStatus === 'needs_reverification'
-                        ? 'seasonal_reverify'
-                        : 'full_interview'
-                  });
-                  navigate('/interview');
-                }}
-              />
-            ))}
-          </div>
+          {userSkills.length === 0 ? (
+            <p style={{ margin: '8px 0 0', color: 'var(--slate-500)', fontSize: '0.9rem' }}>
+              У вашому профілі ще немає скілів — додайте їх із каталогу або створіть власні у блоці вище.
+            </p>
+          ) : (
+            <div className="skills-grid-2">
+              {userSkills.map((sk) => (
+                <SkillFlagCard
+                  key={sk.id}
+                  skillName={sk.skillName}
+                  category={sk.category}
+                  masteryScore={sk.effectiveMasteryScore}
+                  approvalThreshold={sk.approvalThreshold}
+                  status={sk.effectiveStatus}
+                  forgottenPoints={sk.forgottenPoints}
+                  seasonConfirmations={sk.seasonConfirmations}
+                  daysUntilSeasonExpiry={sk.daysUntilSeasonExpiry}
+                  passedTest={sk.passedTest}
+                  passedTheory={sk.passedTheory}
+                  passedCoding={sk.passedCoding}
+                  knowledgeGaps={sk.knowledgeGaps}
+                  onDelete={() => setSkillPendingDelete(sk)}
+                  actionLabel={
+                    sk.effectiveStatus === 'needs_reverification'
+                      ? '🔄 Сезонний тест'
+                      : sk.effectiveStatus === 'verified'
+                      ? '⚡ Практикувати'
+                      : '🎯 Підтвердити'
+                  }
+                  onAction={() => {
+                    onStartSkillSession({
+                      skillId: sk.skillId,
+                      mode:
+                        sk.effectiveStatus === 'needs_reverification'
+                          ? 'seasonal_reverify'
+                          : 'full_interview'
+                    });
+                    navigate('/interview');
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Модальне вікно підтвердження видалення скіла */}
+      {skillPendingDelete && (
+        <div
+          className="confirm-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-skill-modal-title"
+          onClick={() => {
+            if (!isDeletingSkill) setSkillPendingDelete(null);
+          }}
+        >
+          <div className="confirm-modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <h3
+              id="delete-skill-modal-title"
+              style={{ margin: 0, color: 'var(--heading-color)', fontSize: '1.15rem' }}
+            >
+              🗑️ Підтвердження видалення скіла
+            </h3>
+            <p style={{ margin: 0, color: 'var(--slate-700)', fontSize: '0.93rem', lineHeight: 1.5 }}>
+              Чи ви дійсно хочете видалити скіл{' '}
+              <strong>«{skillPendingDelete.skillName}»</strong> зі свого профілю?
+            </p>
+            {skillPendingDelete.effectiveStatus === 'verified' && (
+              <div
+                style={{
+                  fontSize: '0.82rem',
+                  color: 'var(--amber-600)',
+                  background: 'var(--amber-100)',
+                  padding: '8px 12px',
+                  borderRadius: '10px'
+                }}
+              >
+                ⚠️ Цей скіл уже підтверджено ({skillPendingDelete.effectiveMasteryScore}%). Його
+                поточний прогрес та статус верифікації буде прибрано з профілю.
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={isDeletingSkill}
+                onClick={() => setSkillPendingDelete(null)}
+              >
+                Скасувати
+              </button>
+              <button
+                type="button"
+                className="btn-danger-solid"
+                disabled={isDeletingSkill}
+                onClick={handleConfirmDeleteSkill}
+              >
+                {isDeletingSkill ? '⏳ Видалення...' : '🗑️ Так, видалити'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
