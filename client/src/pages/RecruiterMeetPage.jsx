@@ -4,6 +4,50 @@ import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import RecruiterAvatar from '../components/RecruiterAvatar.jsx';
 import { apiFetch } from '../services/api.js';
 
+const NOTES_STORAGE_KEY = 'skyprep_interview_notes';
+
+const EMPTY_COMPANY_PROFILE = {
+  companyOverview: null,
+  domain: null,
+  techStackAndCulture: null,
+  typicalInterviewFormat: null,
+  interviewerSpecialization: null,
+  openSourceInsights: null
+};
+
+const COMPANY_PROFILE_FIELDS = [
+  {
+    key: 'companyOverview',
+    label: 'Чим займається компанія',
+    multiline: true
+  },
+  {
+    key: 'domain',
+    label: 'Галузь / Домен',
+    multiline: false
+  },
+  {
+    key: 'techStackAndCulture',
+    label: 'Стек та інженерна культура',
+    multiline: false
+  },
+  {
+    key: 'typicalInterviewFormat',
+    label: 'Типовий формат співбесід',
+    multiline: false
+  },
+  {
+    key: 'interviewerSpecialization',
+    label: 'Посада / спеціалізація інтерв’юера',
+    multiline: false
+  },
+  {
+    key: 'openSourceInsights',
+    label: 'Інсайти з відкритих джерел / відгуки',
+    multiline: true
+  }
+];
+
 function formatTimer(totalSec) {
   const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
   const secs = String(totalSec % 60).padStart(2, '0');
@@ -28,6 +72,79 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
   const [meetState, setMeetState] = useState(null);
   const [meetSummary, setMeetSummary] = useState(null);
   const [callSeconds, setCallSeconds] = useState(0);
+
+  // Контекст підготовки до співбесіди (компанія, інтерв'юер, Read AI / попередні нотатки, досьє й проєкти)
+  const activeVacancyObj =
+    vacancies.find((v) => v.id === selectedVacancyId) || vacancies[0] || null;
+  const [companyName, setCompanyName] = useState(activeVacancyObj?.company || '');
+  const [interviewerInfo, setInterviewerInfo] = useState('');
+  const [previousInterviewNotes, setPreviousInterviewNotes] = useState(() =>
+    typeof window !== 'undefined' ? localStorage.getItem(NOTES_STORAGE_KEY) || '' : ''
+  );
+  const [companyProfile, setCompanyProfile] = useState(EMPTY_COMPANY_PROFILE);
+  const [dossier, setDossier] = useState(null);
+  const [selectedProjectId, setSelectedProjectId] = useState(null);
+  const [isGeneratingDossier, setIsGeneratingDossier] = useState(false);
+  const [dossierError, setDossierError] = useState(null);
+  const [showStrategyBox, setShowStrategyBox] = useState(true);
+
+  useEffect(() => {
+    const vac = vacancies.find((v) => v.id === selectedVacancyId);
+    if (vac?.company) {
+      setCompanyName(vac.company);
+    }
+  }, [selectedVacancyId]);
+
+  const handleNotesChange = (val) => {
+    setPreviousInterviewNotes(val);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(NOTES_STORAGE_KEY, val);
+    }
+  };
+
+  const handleCompanyProfileChange = (fieldKey, rawVal) => {
+    const trimmed = rawVal.trim();
+    setCompanyProfile((prev) => ({
+      ...prev,
+      [fieldKey]: trimmed ? rawVal : null
+    }));
+  };
+
+  const selectedProject =
+    (dossier?.possibleProjects || []).find((p) => p.id === selectedProjectId) || null;
+
+  const handleGenerateDossier = async () => {
+    setIsGeneratingDossier(true);
+    setDossierError(null);
+    try {
+      const data = await apiFetch('/api/meet/dossier', {
+        method: 'POST',
+        body: JSON.stringify({
+          vacancyId: selectedVacancyId,
+          companyName,
+          interviewerInfo,
+          previousInterviewNotes
+        })
+      });
+      const d = data.dossier;
+      setDossier({ ...d, engine: data.engine });
+      setCompanyProfile({
+        ...EMPTY_COMPANY_PROFILE,
+        ...(d?.companyProfile || {})
+      });
+      if (d?.possibleProjects?.length > 0) {
+        setSelectedProjectId(d.possibleProjects[0].id);
+      }
+    } catch (err) {
+      setDossierError(
+        err.status === 404
+          ? 'Бекенд ще оновлюється після деплою функції досьє — спробуйте ще раз через 1 хвилину.'
+          : err.message || 'Не вдалося згенерувати досьє компанії.'
+      );
+    } finally {
+      setIsGeneratingDossier(false);
+    }
+  };
 
   // Динамічні емоції геометричного рекрутера
   // frownLevel: 0 (нейтральні брови) -> 1 (сильно скошені насуплені брови через промахи)
@@ -491,12 +608,23 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
     };
 
     const firstName = (user?.name || 'Кандидате').split(' ')[0];
-    const recruiterName = isEn ? 'Elena (Tech Recruiter)' : 'Олена (Tech Recruiter)';
+    const recruiterName = companyProfile.interviewerSpecialization
+      ? isEn
+        ? `Elena (${companyProfile.interviewerSpecialization})`
+        : `Олена (${companyProfile.interviewerSpecialization})`
+      : isEn
+      ? 'Elena (Tech Interviewer)'
+      : 'Олена (Технічний інтерв’юер)';
     const roleTitle = vac?.title || user?.targetRole || 'Software Engineer';
-    const companyName = vac?.company || 'SkyPrep Tech';
+    const effectiveCompanyName = companyName || vac?.company || 'SkyPrep Tech';
+    const projPart = selectedProject
+      ? isEn
+        ? ` We are hiring specifically for our "${selectedProject.title}" project.`
+        : ` Ми підбираємо спеціаліста саме на проєкт «${selectedProject.title}».`
+      : '';
     const greetingText = isEn
-      ? `Hi ${firstName}! I'm Elena, Technical Recruiter at ${companyName}. Let's chat for the ${roleTitle} role. Starting with ${first.skillName}: ${first.prompt}`
-      : `Привіт, ${firstName}! Я Олена, технічний рекрутер компанії ${companyName}. Проведемо технічну розмову на позицію «${roleTitle}». Почнемо зі скіла «${first.skillName}»: ${first.prompt}`;
+      ? `Hi ${firstName}! I'm ${recruiterName} at ${effectiveCompanyName}. Let's conduct a technical interview for the ${roleTitle} role.${projPart} Starting with ${first.skillName}: ${first.prompt}`
+      : `Привіт, ${firstName}! Я ${recruiterName} компанії ${effectiveCompanyName}. Проведемо технічну співбесіду на позицію «${roleTitle}».${projPart} Почнемо зі скіла «${first.skillName}»: ${first.prompt}`;
 
     return {
       sessionId: `local_meet_${Date.now()}`,
@@ -504,7 +632,8 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
       recruiterName,
       vacancyId: vac?.id || null,
       vacancyTitle: roleTitle,
-      company: companyName,
+      company: effectiveCompanyName,
+      selectedProject,
       language: isEn ? 'en' : 'uk',
       plan,
       evaluations: [],
@@ -544,7 +673,13 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         method: 'POST',
         body: JSON.stringify({
           vacancyId: selectedVacancyId,
-          language
+          language,
+          selectedProject,
+          interviewContext: {
+            companyName,
+            ...companyProfile,
+            previousInterviewNotes
+          }
         })
       });
       setMeetState(data);
@@ -946,16 +1081,16 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
 
   return (
     <div style={{ width: '100%', maxWidth: '100%' }}>
-      {/* Шапка сторінки «Міт із рекрутером» */}
+      {/* Шапка сторінки «Співбесіда» */}
       <div className="glass-card" style={{ marginBottom: '18px' }}>
         <div className="page-header-row">
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-            <span className="skill-category-tag">🎥 Голосовий AI-дзвінок • Google Meet Mode</span>
+            <span className="skill-category-tag">🎥 Імітована голосова співбесіда • Google Meet + Live Coding</span>
             <h1 style={{ margin: '4px 0 6px', fontSize: '1.55rem', color: 'var(--heading-color)' }}>
-              Міт із технічним рекрутером
+              Співбесіда з технічним інтерв’юером
             </h1>
             <p style={{ margin: 0, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-              Рекрутер реагує на відповіді й затримки в реальному часі, а для практичних задач шарить спільне вікно коду.
+              Додайте контекст компанії чи нотатки з Read AI, оберіть можливий проєкт команди — і пройдіть живу співбесіду з простим лайв-кодингом у спільному вікні.
             </p>
           </div>
 
@@ -996,45 +1131,323 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
         </div>
       </div>
 
-      {/* СТАН 1: ЛОБІ ПЕРЕД ДЗВІНКОМ */}
+      {/* СТАН 1: ЛОБІ ПЕРЕД СПІВБЕСІДОЮ (Контекст компанії, Read AI, автозаповнення Gemini з N/A, вибір проєкту) */}
       {!meetState && !meetSummary && (
-        <div className="glass-card glass-card-strong" style={{ textAlign: 'center', padding: '28px 20px' }}>
-          <div style={{ width: '160px', maxWidth: '50%', margin: '0 auto' }}>
-            <RecruiterAvatar frownLevel={0} waitSeconds={0} isSpeaking={false} />
-          </div>
-          <h2 style={{ margin: '10px 0 8px', color: 'var(--heading-color)' }}>
-            Готова почати міт із рекрутером?
-          </h2>
-          <p style={{ maxWidth: '560px', margin: '0 auto 18px', color: 'var(--slate-700)', fontSize: '0.92rem' }}>
-            Відкриється вікно дзвінка у стилі Google Meet. Не затягуй з відповіддю — рекрутер почне усміхатися 😉, а на кодинг-задачі поширить спільне вікно редактора!
-          </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* Блок 1: Вхідні дані контексту + Read AI + кнопка автозаповнення Gemini */}
+          <div className="glass-card">
+            <div className="page-header-row" style={{ marginBottom: '12px' }}>
+              <div>
+                <h2 style={{ margin: '0 0 4px', fontSize: '1.15rem', color: 'var(--heading-color)' }}>
+                  📋 Контекст компанії, інтерв’юера та попередніх етапів
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--slate-700)' }}>
+                  Gemini автозаповнить поля про компанію та згенерує можливі проєкти команди. Якщо модель не знає фактів — чесно поставить <strong>N/A</strong>, щоб ви могли підправити вручну.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={isGeneratingDossier}
+                onClick={handleGenerateDossier}
+              >
+                {isGeneratingDossier
+                  ? '⏳ Досліджуємо компанію та проєкти...'
+                  : '🔎 Автозаповнити про компанію + проєкти (AI)'}
+              </button>
+            </div>
 
-          <div className="inline-action-row" style={{ justifyContent: 'center', gap: '12px' }}>
-            <button
-              type="button"
-              className="btn-primary"
-              style={{ padding: '12px 24px', fontSize: '0.98rem' }}
-              disabled={isSending}
-              onClick={handleStartCall}
+            <div className="grid-2" style={{ marginBottom: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '5px' }}>
+                  Компанія (для пошуку профілю та проєктів):
+                </label>
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="Напр., Sweet Analytics, Grammarly, Monobank..."
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '5px' }}>
+                  Інтерв’юер (ім’я або посада, опціонально):
+                </label>
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="Напр., Lead Data Scientist / Engineering Manager"
+                  value={interviewerInfo}
+                  onChange={(e) => setInterviewerInfo(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '14px' }}>
+              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '5px' }}>
+                📝 Нотатки з попередньої співбесіди / звіт Read AI (іде в контекст генерації питань та Тренування):
+              </label>
+              <textarea
+                className="textarea-field"
+                rows={3}
+                placeholder="Вставте коментарі рекрутера, фідбек або транслітерацію з Read AI: який буде формат (live coding, бізнес-кейс, system design), які теми радили повторити, на чому акцент..."
+                value={previousInterviewNotes}
+                onChange={(e) => handleNotesChange(e.target.value)}
+              />
+            </div>
+
+            {dossierError && (
+              <div
+                style={{
+                  background: 'var(--rose-100)',
+                  border: '1px solid rgba(225, 29, 72, 0.35)',
+                  color: '#9f1239',
+                  borderRadius: '10px',
+                  padding: '9px 12px',
+                  marginBottom: '12px',
+                  fontSize: '0.84rem',
+                  fontWeight: 600
+                }}
+              >
+                ⚠️ {dossierError}
+              </div>
+            )}
+
+            {/* Редаговані поля про компанію та інтерв'юера (автозаповнені Gemini або N/A) */}
+            <div
+              style={{
+                borderTop: '1px solid var(--sky-200)',
+                paddingTop: '14px'
+              }}
             >
-              {isSending ? '⏳ Підключаємося...' : '🎥 Почати міт'}
-            </button>
-            <button type="button" className="btn-secondary" onClick={toggleCamera}>
-              {cameraOn ? '📷 Камера: Увімкнена' : '📷 Перевірити камеру'}
-            </button>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  marginBottom: '10px'
+                }}
+              >
+                <strong style={{ fontSize: '0.9rem', color: 'var(--heading-color)' }}>
+                  🏢 Профіль компанії та інтерв’юера (можна редагувати вручну):
+                </strong>
+                {dossier && (
+                  <span className="status-pill claimed" style={{ fontSize: '0.75rem' }}>
+                    {dossier.engine === 'gemini-llm'
+                      ? '✨ Заповнено Gemini (невідоме = N/A)'
+                      : 'ℹ️ Офлайн-режим (невідоме = N/A)'}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid-2">
+                {COMPANY_PROFILE_FIELDS.map((field) => {
+                  const val = companyProfile[field.key];
+                  const isNA = val === null || val === undefined || String(val).trim() === '';
+                  return (
+                    <div key={field.key}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: '4px',
+                          gap: '6px'
+                        }}
+                      >
+                        <label style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--slate-700)' }}>
+                          {field.label}
+                        </label>
+                        {isNA && (
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              background: 'var(--amber-100)',
+                              color: '#92400e'
+                            }}
+                          >
+                            N/A
+                          </span>
+                        )}
+                      </div>
+                      {field.multiline ? (
+                        <textarea
+                          className="textarea-field"
+                          rows={2}
+                          style={{ fontSize: '0.84rem' }}
+                          placeholder="N/A — немає перевірених даних, впишіть за потреби..."
+                          value={val || ''}
+                          onChange={(e) => handleCompanyProfileChange(field.key, e.target.value)}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          className="input-field"
+                          style={{ fontSize: '0.84rem' }}
+                          placeholder="N/A — впишіть вручну за потреби..."
+                          value={val || ''}
+                          onChange={(e) => handleCompanyProfileChange(field.key, e.target.value)}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          {cameraOn && (
-            <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'center' }}>
-              <video ref={videoRef} autoPlay playsInline muted className="meet-preview-video" />
+          {/* Блок 2: Згенеровані можливі проєкти команди + пастки та самопрезентація */}
+          {dossier && (
+            <div className="glass-card">
+              <div className="page-header-row" style={{ marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 3px', color: 'var(--heading-color)' }}>
+                    🚀 Можливі проєкти команди — оберіть, під який імітувати співбесіду:
+                  </h3>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--slate-500)' }}>
+                    Питання інтерв’юера та простий лайв-кодинг адаптуються під обраний проєкт.
+                  </span>
+                </div>
+                {selectedProject && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    onClick={() => setSelectedProjectId(null)}
+                  >
+                    Без прив’язки до проєкту
+                  </button>
+                )}
+              </div>
+
+              <div className="grid-2" style={{ marginBottom: '16px' }}>
+                {(dossier.possibleProjects || []).map((proj) => {
+                  const isChosen = proj.id === selectedProjectId;
+                  return (
+                    <div
+                      key={proj.id}
+                      className="skill-flag-card"
+                      onClick={() => setSelectedProjectId(proj.id)}
+                      style={{
+                        cursor: 'pointer',
+                        border: isChosen ? '2px solid var(--sky-600)' : '1px solid var(--sky-200)',
+                        background: isChosen ? 'var(--sky-50)' : 'var(--bg-card)'
+                      }}
+                    >
+                      <div className="page-header-row" style={{ gap: '8px' }}>
+                        <strong style={{ fontSize: '0.94rem', color: 'var(--heading-color)' }}>
+                          {proj.title}
+                        </strong>
+                        <span className={`status-pill ${isChosen ? 'verified' : 'claimed'}`} style={{ fontSize: '0.72rem' }}>
+                          {isChosen ? '✓ Обрано' : 'Обрати'}
+                        </span>
+                      </div>
+                      <p style={{ margin: '6px 0 4px', fontSize: '0.83rem', color: 'var(--text-main)' }}>
+                        {proj.businessGoal}
+                      </p>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--sky-700)', fontWeight: 600 }}>
+                        Стек / Дані: {proj.stackOrData}
+                      </div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--slate-500)', marginTop: '3px' }}>
+                        Виклик: {proj.mainChallenge}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Стратегія підготовки: пастки + самопрезентація */}
+              <div style={{ borderTop: '1px solid var(--sky-200)', paddingTop: '12px' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '5px 12px', fontSize: '0.8rem', marginBottom: showStrategyBox ? '12px' : 0 }}
+                  onClick={() => setShowStrategyBox((v) => !v)}
+                >
+                  🎯 Стратегія: Пастки по резюме та варіанти самопрезентації {showStrategyBox ? '▲' : '▼'}
+                </button>
+
+                {showStrategyBox && (
+                  <div className="grid-2">
+                    <div className="skill-flag-card">
+                      <h4 style={{ margin: '0 0 8px', fontSize: '0.9rem', color: 'var(--rose-600)' }}>
+                        ⚠️ «Пастки» й прискіпливі питання інтерв’юера
+                      </h4>
+                      <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.82rem', color: 'var(--text-main)' }}>
+                        {(dossier.trapQuestions || []).map((t, i) => (
+                          <li key={i} style={{ marginBottom: '5px' }}>
+                            {t}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="skill-flag-card">
+                      <h4 style={{ margin: '0 0 8px', fontSize: '0.9rem', color: 'var(--emerald-600)' }}>
+                        💬 Як сильно презентувати свій досвід (Pitch)
+                      </h4>
+                      <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.82rem', color: 'var(--text-main)' }}>
+                        {(dossier.pitchOptions || []).map((p, i) => (
+                          <li key={i} style={{ marginBottom: '5px' }}>
+                            {p}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {(cameraError || micError) && (
-            <div style={{ marginTop: '12px', color: 'var(--amber-600)', fontSize: '0.85rem', fontWeight: 600 }}>
-              ⚠️ {cameraError || micError}
+          {/* Блок 3: Запуск Google Meet дзвінка */}
+          <div className="glass-card glass-card-strong" style={{ textAlign: 'center', padding: '24px 20px' }}>
+            <div style={{ width: '140px', maxWidth: '45%', margin: '0 auto' }}>
+              <RecruiterAvatar frownLevel={0} waitSeconds={0} isSpeaking={false} />
             </div>
-          )}
+            <h2 style={{ margin: '8px 0 6px', color: 'var(--heading-color)' }}>
+              Готова почати імітовану співбесіду?
+            </h2>
+            <p style={{ maxWidth: '580px', margin: '0 auto 16px', color: 'var(--slate-700)', fontSize: '0.9rem' }}>
+              {selectedProject
+                ? `Співбесіда пройде у контексті проєкту «${selectedProject.title}» (${companyName || activeVacancyObj?.company}). `
+                : ''}
+              Відкриється вікно Google Meet: інтерв’юер реагує на відповіді й затримки, а на практичному етапі поширить вікно для простого лайв-кодингу.
+            </p>
+
+            <div className="inline-action-row" style={{ justifyContent: 'center', gap: '12px' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '12px 24px', fontSize: '0.98rem' }}
+                disabled={isSending}
+                onClick={handleStartCall}
+              >
+                {isSending ? '⏳ Готуємо співбесіду...' : '🎥 Почати співбесіду'}
+              </button>
+              <button type="button" className="btn-secondary" onClick={toggleCamera}>
+                {cameraOn ? '📷 Камера: Увімкнена' : '📷 Перевірити камеру'}
+              </button>
+            </div>
+
+            {cameraOn && (
+              <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'center' }}>
+                <video ref={videoRef} autoPlay playsInline muted className="meet-preview-video" />
+              </div>
+            )}
+
+            {(cameraError || micError) && (
+              <div style={{ marginTop: '12px', color: 'var(--amber-600)', fontSize: '0.85rem', fontWeight: 600 }}>
+                ⚠️ {cameraError || micError}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1048,6 +1461,9 @@ export default function RecruiterMeetPage({ appData, onRefresh }) {
               <strong style={{ color: '#f8fafc', fontSize: '0.92rem' }}>
                 {meetState.vacancyTitle}
               </strong>
+              {meetState.selectedProject && (
+                <span className="gmeet-pill">🚀 {meetState.selectedProject.title}</span>
+              )}
               <span className="gmeet-pill">
                 {meetState.language === 'en' ? '🇬🇧 IT English' : '🇺🇦 Українська'}
               </span>
