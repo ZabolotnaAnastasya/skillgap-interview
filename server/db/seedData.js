@@ -507,6 +507,150 @@ export const SEED_QUESTIONS = [
     correctOption: 1,
     expectedConcepts: ['Performance bottleneck', 'Database profiling', 'Throughput vs Latency'],
     subtopic: 'Професійна термінологія продуктивності систем'
+  },
+
+  // ==================== ДОПОВНЕННЯ ПОКРИТТЯ УСІХ 13 СКІЛІВ ====================
+  {
+    id: 'q_ts_theory_1',
+    skillId: 'typescript_js',
+    type: 'theory',
+    difficulty: 2,
+    title: 'Generics, Type Narrowing та різниця між type і interface у TypeScript',
+    prompt: 'Поясніть, для чого потрібні узагальнення (Generics) у TypeScript і як працює звуження типів (Type Narrowing) за допомогою type guards.',
+    hint: 'Згадай повторне використання типізованих функцій/компонент без втрати типів (на відміну від any) та перевірки typeof / instanceof / in.',
+    expectedConcepts: ['Generics (<T>)', 'Type safety без any', 'Type Guards (typeof / in)', 'Type Narrowing'],
+    referenceSolution: 'Generics (<T>) дозволяють створювати перевикористовувані функції та структури даних із збереженням строгої типізації без використання any. Type Narrowing за допомогою type guards (typeof, instanceof, оператор in або предикати x is Type) звужує union-тип у межах умовної гілки.',
+    subtopic: 'Узагальнення (Generics) та Type Narrowing'
+  },
+  {
+    id: 'q_ts_coding_1',
+    skillId: 'typescript_js',
+    type: 'coding',
+    difficulty: 2,
+    title: 'Групування масиву об’єктів за ключем (groupBy)',
+    prompt: 'Напишіть функцію groupBy(items, key), яка групує масив об’єктів за значенням властивості key та повертає словник { [value]: item[] }.',
+    hint: 'Пройдися через reduce або цикл for..of, перевіряючи чи існує вже масив під ключем acc[groupKey].',
+    expectedConcepts: ['reduce / цикл', 'Динамічний ключ об’єкта', 'Ініціалізація масиву', 'Повернення словника'],
+    starterCode: `function groupBy(items, key) {\n  // Ваш код тут\n}`,
+    referenceSolution: `function groupBy(items, key) {\n  return items.reduce((acc, item) => {\n    const groupKey = item[key];\n    if (!acc[groupKey]) acc[groupKey] = [];\n    acc[groupKey].push(item);\n    return acc;\n  }, {});\n}`,
+    subtopic: 'Алгоритмічна трансформація колекцій у JS/TS'
+  },
+  {
+    id: 'q_css_theory_1',
+    skillId: 'css_layout',
+    type: 'theory',
+    difficulty: 2,
+    title: 'Контекст накладання (Stacking Context) та оптимізація CSS-анімацій',
+    prompt: 'Поясніть, чому для плавних анімацій паралаксу рекомендують анімувати transform та opacity замість top/left, і що створює новий Stacking Context.',
+    hint: 'Згадай етапи рендерингу браузера: Layout (Reflow) -> Paint -> Composite (GPU).',
+    expectedConcepts: ['Composite layer (GPU)', 'Уникнення Layout / Reflow', 'transform та opacity', 'Stacking Context (z-index)'],
+    referenceSolution: 'Анімація властивостей top/left викликає перерахунок геометрії (Layout/Reflow) і перемальовку (Paint) на кожному кадрі, тоді як transform та opacity обробляються на етапі Composite за допомогою GPU. Новий Stacking Context створюють, зокрема, position із z-index, opacity < 1 або transform.',
+    subtopic: 'Продуктивність рендерингу та GPU-анімації'
+  },
+  {
+    id: 'q_py_test_1',
+    skillId: 'python_data',
+    type: 'test',
+    difficulty: 2,
+    title: 'Векторизація в NumPy/Pandas проти Python-циклів',
+    prompt: 'Чому векторизовані операції в NumPy/Pandas (наприклад, df["a"] * df["b"]) працюють у десятки разів швидше за цикл df.iterrows()?',
+    hint: 'Подумай про інтерпретовані цикли Python проти скомпільованого C-коду над суміжними масивами в пам’яті.',
+    options: [
+      'Тому що Pandas автоматично запускає код на відеокарті GPU',
+      'Операції виконуються у скомпільованому C-коді над суміжними типізованими масивами (SIMD) без накладних витрат циклів Python',
+      'Тому що iterrows() видаляє частину рядків під час обходу',
+      'Між ними немає різниці у швидкодії'
+    ],
+    correctOption: 1,
+    expectedConcepts: ['Vectorization', 'C-level loops / SIMD', 'Contiguous memory'],
+    subtopic: 'Векторизація обчислень у NumPy та Pandas'
+  },
+  {
+    id: 'q_py_theory_1',
+    skillId: 'python_data',
+    type: 'theory',
+    difficulty: 2,
+    title: 'Обробка пропущених значень (Missing Values) та викидів у Pandas',
+    prompt: 'Опишіть стратегії обробки пропусків (NaN) у табличних даних та поясніть, коли краще використовувати медіану замість середнього значення.',
+    hint: 'Згадай чутливість середнього (mean) до екстремальних викидів (outliers) та ризик Data Leakage при імпутації.',
+    expectedConcepts: ['Медіана стійка до викидів', 'Імпутація на train-вибірці', 'Категорія Missing / індикатор пропуску', 'IQR / Z-score'],
+    referenceSolution: 'Медіану обирають замість середнього при скошеному розподілі або наявності викидів (outliers), оскільки вона не зміщується екстремальними значеннями. Параметри імпутації (медіана/мода) обов’язково обчислюють лише на train-вибірці, а для інформативних пропусків додають бінарну ознаку is_missing.',
+    subtopic: 'Очищення даних, імпутація та викиди'
+  },
+  {
+    id: 'q_ml_coding_1',
+    skillId: 'ml_algorithms',
+    type: 'coding',
+    difficulty: 2,
+    title: 'Мінімаксна нормалізація ознак (Min-Max Scaling)',
+    prompt: 'Напишіть функцію minMaxScale(values), яка масштабує числовий масив у діапазон [0, 1] за формулою (x - min) / (max - min). Якщо всі значення однакові, поверніть масив нулів.',
+    hint: 'Знайди Math.min(...values) і Math.max(...values), перевір випадок max === min.',
+    expectedConcepts: ['min та max', 'Захист від ділення на нуль (max === min)', 'map нормалізація [0..1]'],
+    starterCode: `function minMaxScale(values) {\n  // Ваш код тут\n}`,
+    referenceSolution: `function minMaxScale(values) {\n  if (!values.length) return [];\n  const min = Math.min(...values);\n  const max = Math.max(...values);\n  if (max === min) return values.map(() => 0);\n  return values.map((v) => Number(((v - min) / (max - min)).toFixed(4)));\n}`,
+    subtopic: 'Масштабування ознак (Feature Scaling)'
+  },
+  {
+    id: 'q_stats_theory_1',
+    skillId: 'stats_probability',
+    type: 'theory',
+    difficulty: 2,
+    title: 'Помилки I та II роду (Type I / Type II Errors) та статистична потужність',
+    prompt: 'Поясніть різницю між помилками I роду (False Positive, alpha) та II роду (False Negative, beta) в A/B-тестуванні та як розмір вибірки впливає на потужність тесту.',
+    hint: 'Помилка I роду — відхилити істинну H0 (хибний успіх фічі), II роду — пропустити реальний ефект.',
+    expectedConcepts: ['Type I Error (False Positive / alpha)', 'Type II Error (False Negative / beta)', 'Statistical Power (1 - beta)', 'Розмір вибірки (Sample Size)'],
+    referenceSolution: 'Помилка I роду (alpha) — хибне відхилення істинної нульової гіпотези (викотили фічу, яка насправді не дає приросту). Помилка II роду (beta) — не виявили реальний ефект. Статистична потужність (1 - beta, зазвичай 80%) зростає зі збільшенням розміру вибірки та мінімально детектованого ефекту (MDE).',
+    subtopic: 'Помилки I/II роду та планування A/B-експериментів'
+  },
+  {
+    id: 'q_llm_theory_1',
+    skillId: 'llm_prompt_eng',
+    type: 'theory',
+    difficulty: 2,
+    title: 'Function Calling (Tool Use) та захист від Prompt Injection',
+    prompt: 'Поясніть, як працює механізм Function Calling у сучасних LLM (Gemini / OpenAI) і які методи застосовують для захисту від атак Prompt Injection.',
+    hint: 'Згадай розділення системних інструкцій і недовірених даних користувача, валідацію параметрів виклику інструментів та принцип найменших привілеїв.',
+    expectedConcepts: ['Function Calling / JSON аргументи', 'Розділення System Prompt і User Input', 'Валідація схеми та прав доступу', 'Prompt Injection'],
+    referenceSolution: 'При Function Calling модель повертає структурований запит із назвою інструмента та JSON-аргументами, який бекенд валідує і виконує на сервері. Для захисту від Prompt Injection відокремлюють системні інструкції від даних користувача, валідують вихідну схему, обмежують права інструментів і не передають секрети в контекст моделі.',
+    subtopic: 'Function Calling та безпека LLM-застосунків'
+  },
+  {
+    id: 'q_llm_coding_1',
+    skillId: 'llm_prompt_eng',
+    type: 'coding',
+    difficulty: 2,
+    title: 'Безпечний парсер JSON із відповіді LLM (strip Markdown fences)',
+    prompt: 'Напишіть функцію safeParseLlmJson(rawText), яка очищає відповідь LLM від можливих обгорток ```json ... ``` та повертає розпарсений об’єкт або null у разі помилки.',
+    hint: 'Використай replace(/```(?:json)?/gi, "").trim() та блок try / catch навколо JSON.parse.',
+    expectedConcepts: ['Очищення markdown-обгорток', 'JSON.parse', 'Обробка винятків try/catch', 'Повернення null при помилці'],
+    starterCode: `function safeParseLlmJson(rawText) {\n  // Ваш код тут\n}`,
+    referenceSolution: `function safeParseLlmJson(rawText) {\n  try {\n    const cleaned = String(rawText || '').replace(/\`\`\`(?:json)?/gi, '').trim();\n    return JSON.parse(cleaned);\n  } catch {\n    return null;\n  }\n}`,
+    subtopic: 'Валідація та парсинг структурованих відповідей LLM'
+  },
+  {
+    id: 'q_dl_theory_1',
+    skillId: 'deep_learning_nlp',
+    type: 'theory',
+    difficulty: 3,
+    title: 'Ефективне донавчання великих моделей: LoRA vs Full Fine-Tuning',
+    prompt: 'Поясніть принцип методу LoRA (Low-Rank Adaptation) та чому його використовують замість повного донавчання всіх ваг трансформера.',
+    hint: 'Основні ваги W заморожуються, а навчаються дві маленькі матриці низького рангу A і B, що різко знижує витрати VRAM.',
+    expectedConcepts: ['Заморожені базові ваги', 'Матриці низького рангу (Low-Rank A*B)', 'Економія VRAM пам’яті', 'Адаптери'],
+    referenceSolution: 'LoRA заморожує базові ваги попередньо навченої моделі W та додає до лінійних шарів (зазвичай Q/V у Attention) пару компактних матриць низького рангу A і B (ΔW = A·B). Це зменшує кількість навчаних параметрів та споживання VRAM на порядки, дозволяючи зберігати легкі адаптери під різні задачі.',
+    subtopic: 'Parameter-Efficient Fine-Tuning (LoRA / QLoRA)'
+  },
+  {
+    id: 'q_dl_coding_1',
+    skillId: 'deep_learning_nlp',
+    type: 'coding',
+    difficulty: 2,
+    title: 'Реалізація чисельно стабільної функції Softmax',
+    prompt: 'Напишіть функцію softmax(logits), яка перетворює вектор логітів у розподіл ймовірностей (сума = 1) із відніманням максимуму для захисту від переповнення Math.exp.',
+    hint: 'Знайди maxVal = Math.max(...logits), обчисли exps = logits.map(x => Math.exp(x - maxVal)) і поділи кожен елемент на суму exps.',
+    expectedConcepts: ['Віднімання максимуму (Numerical Stability)', 'Math.exp', 'Нормалізація на суму'],
+    starterCode: `function softmax(logits) {\n  // Ваш код тут\n}`,
+    referenceSolution: `function softmax(logits) {\n  if (!logits.length) return [];\n  const maxVal = Math.max(...logits);\n  const exps = logits.map((x) => Math.exp(x - maxVal));\n  const sum = exps.reduce((a, b) => a + b, 0);\n  return exps.map((e) => Number((e / sum).toFixed(4)));\n}`,
+    subtopic: 'Функції активації та чисельна стабільність Softmax'
   }
 ];
 

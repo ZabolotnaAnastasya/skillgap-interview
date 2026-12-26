@@ -450,6 +450,12 @@ export async function syncVacancyToSupabase(vacancy) {
   if (error) console.warn('Supabase vacancy sync warning:', error.message);
 }
 
+export async function syncQuestionToSupabase(question) {
+  if (!supabaseClient || !dbStatus.supabaseConnected) return;
+  const { error } = await supabaseClient.from('questions').upsert(toDbQuestion(question));
+  if (error) console.warn('Supabase question sync warning:', error.message);
+}
+
 export async function syncWeeklyHistoryToSupabase(weekRow, idx = 0) {
   if (!supabaseClient || !dbStatus.supabaseConnected) return;
   const { error } = await supabaseClient
