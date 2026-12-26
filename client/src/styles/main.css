@@ -1794,7 +1794,7 @@ body.theme-dark {
 @media print {
   @page {
     size: A4;
-    margin: 22mm 22mm 22mm 25mm;
+    margin: 15mm 15mm 15mm 18mm;
   }
   .sky-parallax-stage,
   .top-navbar,
@@ -1816,12 +1816,12 @@ body.theme-dark {
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
-    padding: 2mm 0 !important;
+    padding: 8mm 10mm !important;
     margin: 0 0 10px !important;
     border-radius: 0 !important;
   }
   .cv-single-column-sheet {
-    padding: 0 !important;
+    padding: 4mm 6mm !important;
     gap: 18px !important;
   }
   .cv-header-flex,
@@ -1840,6 +1840,6 @@ body.theme-dark {
   .cv-print-page-break {
     break-before: page !important;
     page-break-before: always !important;
-    padding-top: 2mm !important;
+    padding: 8mm 10mm !important;
   }
 }
