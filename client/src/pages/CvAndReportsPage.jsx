@@ -3,11 +3,12 @@ import SkillFlagCard from '../components/SkillFlagCard.jsx';
 import { apiFetch } from '../services/api.js';
 import {
   downloadCvDocxFile,
+  formatDisplayUrl,
   normalizeSkillCapitalization,
   splitTextWithBoldKeywords
 } from '../utils/cvDocxExporter.js';
 
-const CV_DRAFT_STORAGE_KEY = 'skyprep_cv_builder_draft_v2';
+const CV_DRAFT_STORAGE_KEY = 'skyprep_cv_profile_v3';
 
 function HighlightedText({ text, keywords }) {
   const parts = useMemo(() => splitTextWithBoldKeywords(text, keywords), [text, keywords]);
@@ -26,7 +27,14 @@ function HighlightedText({ text, keywords }) {
   );
 }
 
-function buildInitialCvDraft({ user, generatedCv, userSkills }) {
+function parseTechTags(techStackStr) {
+  return String(techStackStr || '')
+    .split(/[,•|;/]+/)
+    .map((t) => normalizeSkillCapitalization(t))
+    .filter((t) => t.length >= 2);
+}
+
+function buildDefaultMasterCv({ user, generatedCv, userSkills }) {
   const defaultSkills = [
     ...new Set(
       (userSkills || [])
@@ -38,46 +46,83 @@ function buildInitialCvDraft({ user, generatedCv, userSkills }) {
   const defaultExperience = (generatedCv?.suggestedProjectsSection || []).map((proj, idx) => ({
     id: `exp_${idx + 1}`,
     enabled: true,
-    roleTitle: proj.title || `${user?.targetRole || 'Software Engineer'} Project`,
+    roleTitle: proj.title || `${user?.targetRole || 'Software Engineer'} | Project`,
     period: proj.period || '2025 – Present',
     bulletsText: (proj.bullets || []).join('\n'),
     techStack: proj.techStack || defaultSkills.slice(0, 5).join(', ')
   }));
 
   return {
-    headline: generatedCv?.targetHeadline || `${user?.seniority || 'Junior'} ${user?.targetRole || 'Developer'}`,
+    headline:
+      generatedCv?.targetHeadline ||
+      `${user?.seniority || 'Junior'} ${user?.targetRole || 'Developer'}`,
+    location: 'Lviv, Ukraine',
+    workFormat: 'Open to Remote / Hybrid / Full-time or Internship',
+    phoneOrTelegram: '',
     githubUrl: '',
     linkedinUrl: '',
+    portfolioUrl: '',
     photoDataUrl: '',
     summary: generatedCv?.summary || '',
     sections: {
       summary: true,
       hardSkills: true,
       experience: true,
+      petProjects: true,
       education: true,
+      languages: true,
       publications: false,
       achievements: true,
+      volunteering: false,
       softSkills: false
     },
     includedHardSkills: defaultSkills,
     experienceItems: defaultExperience,
+    petProjects: [
+      {
+        id: 'pet_1',
+        enabled: true,
+        title: 'SkyPrep AI — Adaptive Technical Interview Trainer',
+        description:
+          'Built a fullstack SPA web platform with LLM vacancy parsing, adaptive mastery tracking (Ebbinghaus + SM-2), voice mock interviews, and automated CV generation.',
+        techStack: 'React, Node.js, Express, PostgreSQL, Supabase, Gemini API',
+        repoUrl: 'https://github.com/ZabolotnaAnastasya/skillgap-interview',
+        demoUrl: 'https://zabolotnaanastasya.github.io/skillgap-interview/'
+      }
+    ],
     educationItems: [
       {
         id: 'edu_1',
         enabled: true,
-        text: 'B.Sc. in Computer Science — Lviv Polytechnic National University (Specialty 122)'
+        text: 'B.Sc. in Computer Science — Lviv Polytechnic National University (Specialty 122)',
+        link: ''
       },
       {
         id: 'edu_2',
         enabled: true,
-        text: 'Relevant Tech Courses & Certificates (add Genesis Tech / Data Science School / AI courses)'
+        text: 'Relevant Tech Certificates & Courses (e.g., Genesis Tech / Data Science School)',
+        link: ''
+      }
+    ],
+    languages: [
+      { id: 'lang_1', enabled: true, name: 'Ukrainian', level: 'Native' },
+      {
+        id: 'lang_2',
+        enabled: true,
+        name: 'English',
+        level:
+          user?.englishLevel === 'C1'
+            ? 'Advanced (C1)'
+            : user?.englishLevel === 'B1'
+            ? 'Intermediate (B1)'
+            : 'Upper-Intermediate (B2)'
       }
     ],
     publications: [
       {
         id: 'pub_1',
         enabled: true,
-        title: 'Co-author of research publication in AI/ML & applied systems (2025)',
+        title: 'Co-author of research publication in AI/ML and applied data systems (2025)',
         link: ''
       }
     ],
@@ -85,7 +130,14 @@ function buildInitialCvDraft({ user, generatedCv, userSkills }) {
       {
         id: 'ach_1',
         enabled: true,
-        text: 'Completed specialized technical training & verified core competencies via SkyPrep AI'
+        text: 'Verified core engineering competencies via SkyPrep AI technical simulations'
+      }
+    ],
+    volunteering: [
+      {
+        id: 'vol_1',
+        enabled: true,
+        text: 'Student tech community & peer mentoring in Computer Science'
       }
     ],
     softSkills: (
@@ -103,11 +155,22 @@ function buildInitialCvDraft({ user, generatedCv, userSkills }) {
           proof: 'Ability to stay focused and productive under pressure'
         }
       ]
-    ).map((s, idx) => ({ id: `soft_${idx + 1}`, enabled: true, ...s }))
+    ).map((s, idx) => ({ id: `soft_${idx + 1}`, enabled: true, ...s })),
+    vacancyVariants: {}
   };
 }
 
-export default function CvAndReportsPage({ appData }) {
+function hydrateStoredCvProfile(savedObj, fallbackMaster) {
+  if (!savedObj || typeof savedObj !== 'object') return fallbackMaster;
+  return {
+    ...fallbackMaster,
+    ...savedObj,
+    sections: { ...fallbackMaster.sections, ...(savedObj.sections || {}) },
+    vacancyVariants: savedObj.vacancyVariants || {}
+  };
+}
+
+export default function CvAndReportsPage({ appData, onRefresh, onSelectVacancy }) {
   const {
     user,
     userSkills = [],
@@ -149,53 +212,108 @@ export default function CvAndReportsPage({ appData }) {
     return [...new Set(base.filter(Boolean))];
   }, [generatedCv?.vacancyKeywords, targetVacancy?.id]);
 
-  // Стан конструктора CV (зберігається в localStorage для конкретного користувача)
   const storageKey = `${CV_DRAFT_STORAGE_KEY}_${user?.id || 'guest'}`;
+
   const [cvDraft, setCvDraft] = useState(() => {
+    const fallbackMaster = buildDefaultMasterCv({ user, generatedCv, userSkills });
+    // Пріоритет #1: збережений CV-профіль користувача з БД (Supabase)!
+    if (user?.cvProfile && Object.keys(user.cvProfile).length > 0) {
+      return hydrateStoredCvProfile(user.cvProfile, fallbackMaster);
+    }
+    // Пріоритет #2: локальний кеш браузера
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem(storageKey);
         if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && parsed.sections) return parsed;
+          return hydrateStoredCvProfile(JSON.parse(saved), fallbackMaster);
         }
       } catch {
-        // ігноруємо пошкоджений кеш
+        // ignore
       }
     }
-    return buildInitialCvDraft({ user, generatedCv, userSkills });
+    return fallbackMaster;
   });
+
+  // Якщо прийшов оновлений user.cvProfile після перелогіну/завантаження з БД
+  useEffect(() => {
+    if (user?.cvProfile && Object.keys(user.cvProfile).length > 0) {
+      setCvDraft((prev) => {
+        if (prev.updatedAt === user.cvProfile.updatedAt) return prev;
+        const fallbackMaster = buildDefaultMasterCv({ user, generatedCv, userSkills });
+        return hydrateStoredCvProfile(user.cvProfile, fallbackMaster);
+      });
+    }
+  }, [user?.id, user?.cvProfile?.updatedAt]);
+
+  // Автопідвантаження збереженого варіанту CV для обраної вакансії (якщо користувач раніше його зберіг)
+  useEffect(() => {
+    if (!targetVacancy?.id) return;
+    const savedVariant = cvDraft.vacancyVariants?.[targetVacancy.id];
+    if (savedVariant) {
+      setCvDraft((prev) => ({
+        ...prev,
+        headline: savedVariant.headline ?? prev.headline,
+        summary: savedVariant.summary ?? prev.summary,
+        includedHardSkills: savedVariant.includedHardSkills ?? prev.includedHardSkills,
+        petProjects: (prev.petProjects || []).map((p) =>
+          Array.isArray(savedVariant.enabledPetProjectIds)
+            ? { ...p, enabled: savedVariant.enabledPetProjectIds.includes(p.id) }
+            : p
+        ),
+        experienceItems: (prev.experienceItems || []).map((e) =>
+          Array.isArray(savedVariant.enabledExperienceIds)
+            ? { ...e, enabled: savedVariant.enabledExperienceIds.includes(e.id) }
+            : e
+        )
+      }));
+    }
+  }, [targetVacancy?.id]);
+
+  // Локальна синхронізація чернетки
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(cvDraft));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [cvDraft, storageKey]);
 
   const [showBuilder, setShowBuilder] = useState(true);
   const [showRecruiterTips, setShowRecruiterTips] = useState(false);
   const [extraHardSkillInput, setExtraHardSkillInput] = useState('');
   const [photoError, setPhotoError] = useState(null);
+  const [petTechFilter, setPetTechFilter] = useState('ALL');
+
+  const [isSavingDb, setIsSavingDb] = useState(false);
+  const [saveNotice, setSaveNotice] = useState(null);
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
 
   // Верифікація коду справжності скіла SKY-XXXX-XXXX
   const [verifyCodeInput, setVerifyCodeInput] = useState('');
   const [verifyResult, setVerifyResult] = useState(null);
   const [isVerifying, setIsVerifying] = useState(false);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(cvDraft));
-      } catch {
-        // якщо фото перевищило квоту localStorage — не ламаємо роботу
-      }
+  // Усі унікальні технології з пет-проєктів для фільтрації та вибору проєктів у CV
+  const allPetTechTags = useMemo(() => {
+    const tags = new Set();
+    for (const p of cvDraft.petProjects || []) {
+      for (const t of parseTechTags(p.techStack)) tags.add(t);
     }
-  }, [cvDraft, storageKey]);
+    return [...tags];
+  }, [cvDraft.petProjects]);
 
-  // Усі доступні Hard Skills для вибору (профільні + додані вручну у CV)
   const allCandidateHardSkills = useMemo(() => {
     const fromProfile = userSkills.map((s) => normalizeSkillCapitalization(s.skillName));
     const fromVacancy = (targetVacancy?.requiredSkills || []).map((rs) =>
       normalizeSkillCapitalization(rs.name)
     );
-    return [...new Set([...fromProfile, ...fromVacancy, ...(cvDraft.includedHardSkills || [])])].filter(
-      Boolean
-    );
-  }, [userSkills, targetVacancy?.id, cvDraft.includedHardSkills]);
+    const fromPets = allPetTechTags;
+    return [
+      ...new Set([...fromProfile, ...fromVacancy, ...fromPets, ...(cvDraft.includedHardSkills || [])])
+    ].filter(Boolean);
+  }, [userSkills, targetVacancy?.id, allPetTechTags, cvDraft.includedHardSkills]);
 
   const toggleSection = (key) => {
     setCvDraft((prev) => ({
@@ -238,8 +356,8 @@ export default function CvAndReportsPage({ appData }) {
       setPhotoError('Підтримуються зображення формату PNG або JPG (для коректного вбудовування у PDF та Word .docx).');
       return;
     }
-    if (file.size > 1.8 * 1024 * 1024) {
-      setPhotoError('Оберіть фото до 1.8 МБ.');
+    if (file.size > 1.5 * 1024 * 1024) {
+      setPhotoError('Оберіть фото до 1.5 МБ для швидкого збереження в БД.');
       return;
     }
     const reader = new FileReader();
@@ -247,6 +365,139 @@ export default function CvAndReportsPage({ appData }) {
       setCvDraft((prev) => ({ ...prev, photoDataUrl: String(reader.result || '') }));
     };
     reader.readAsDataURL(file);
+  };
+
+  // Автовибір пет-проєктів, чий стек технологій перетинається з обраною вакансією
+  const handleAutoSelectPetProjectsByVacancy = () => {
+    const vacTerms = vacancyKeywords.map((k) => k.toLowerCase());
+    setCvDraft((prev) => {
+      const updated = (prev.petProjects || []).map((proj) => {
+        const stackLower = `${proj.techStack || ''} ${proj.title || ''} ${proj.description || ''}`.toLowerCase();
+        const matches = vacTerms.some((term) => term.length >= 2 && stackLower.includes(term));
+        return { ...proj, enabled: matches };
+      });
+      // Якщо жоден не збігся — залишаємо хоча б перший увімкненим
+      const anyEnabled = updated.some((p) => p.enabled);
+      return {
+        ...prev,
+        petProjects: anyEnabled
+          ? updated
+          : updated.map((p, i) => (i === 0 ? { ...p, enabled: true } : p))
+      };
+    });
+    setSaveNotice(`🎯 Пет-проєкти відібрано за стеком вакансії «${targetVacancy?.title || ''}»!`);
+  };
+
+  // Вибір пет-проєктів за конкретною технологією зі стеку
+  const handleSelectPetProjectsByTech = (tech) => {
+    setPetTechFilter(tech);
+    if (tech === 'ALL') return;
+    const tLow = tech.toLowerCase();
+    setCvDraft((prev) => ({
+      ...prev,
+      petProjects: (prev.petProjects || []).map((p) => ({
+        ...p,
+        enabled: parseTechTags(p.techStack).some((tag) => tag.toLowerCase() === tLow)
+      }))
+    }));
+  };
+
+  // Автоматична генерація Summary по всіх заповнених полях CV
+  const handleGenerateSummaryFromFields = async () => {
+    setIsGeneratingSummary(true);
+    setSaveNotice(null);
+    try {
+      const data = await apiFetch('/api/cv/generate-summary', {
+        method: 'POST',
+        body: JSON.stringify({
+          cvDraft,
+          vacancyId: targetVacancy?.id || null
+        })
+      });
+      if (data?.summary) {
+        setCvDraft((prev) => ({ ...prev, summary: data.summary }));
+        setSaveNotice(
+          `✨ Summary оновлено по всіх заповнених полях CV (${
+            data.engine === 'gemini-llm' ? 'Google Gemini AI' : 'Адаптивний синтезатор'
+          })!`
+        );
+      }
+    } catch {
+      // Клієнтський резервний синтез Summary по полях, якщо бекенд ще деплоїться
+      const enabledPets = (cvDraft.petProjects || []).filter((p) => p.enabled !== false && p.title);
+      const enabledLangs = (cvDraft.languages || []).filter((l) => l.enabled !== false && l.name);
+      const localSummary = `${cvDraft.headline} targeting ${
+        targetVacancy?.title || user?.targetRole || 'IT'
+      } roles. Skilled in ${(cvDraft.includedHardSkills || []).slice(0, 6).join(', ')}.${
+        enabledPets.length > 0
+          ? ` Hands-on projects: ${enabledPets
+              .slice(0, 2)
+              .map((p) => `${p.title} (${p.techStack})`)
+              .join('; ')}.`
+          : ''
+      }${
+        enabledLangs.length > 0
+          ? ` Languages: ${enabledLangs.map((l) => `${l.name} (${l.level})`).join(', ')}.`
+          : ''
+      }`;
+      setCvDraft((prev) => ({ ...prev, summary: localSummary }));
+      setSaveNotice('✨ Summary згенеровано по ваших полях CV!');
+    } finally {
+      setIsGeneratingSummary(false);
+    }
+  };
+
+  // Збереження повного CV-профілю + адаптації під поточну вакансію в БД (Supabase)
+  const handleSaveCvToDatabase = async () => {
+    setIsSavingDb(true);
+    setSaveNotice(null);
+
+    const vacancyIdKey = targetVacancy?.id || 'default';
+    const payloadToSave = {
+      ...cvDraft,
+      vacancyVariants: {
+        ...(cvDraft.vacancyVariants || {}),
+        [vacancyIdKey]: {
+          vacancyTitle: targetVacancy?.title || '',
+          headline: cvDraft.headline,
+          summary: cvDraft.summary,
+          includedHardSkills: cvDraft.includedHardSkills,
+          enabledPetProjectIds: (cvDraft.petProjects || [])
+            .filter((p) => p.enabled !== false)
+            .map((p) => p.id),
+          enabledExperienceIds: (cvDraft.experienceItems || [])
+            .filter((e) => e.enabled !== false)
+            .map((e) => e.id),
+          savedAt: new Date().toISOString()
+        }
+      }
+    };
+
+    try {
+      const data = await apiFetch('/api/cv/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          cvProfile: payloadToSave,
+          vacancyId: targetVacancy?.id || null
+        })
+      });
+      setCvDraft({ ...payloadToSave, updatedAt: data.savedAt });
+      if (onRefresh) onRefresh(data);
+      setSaveNotice(
+        `💾 CV та адаптацію під «${targetVacancy?.title || 'вакансію'}» збережено в базі даних (${
+          appData.supabaseConnected ? 'Supabase Cloud' : 'Локальна БД'
+        })!`
+      );
+    } catch (err) {
+      setCvDraft(payloadToSave);
+      setSaveNotice(
+        err.status === 404
+          ? '⚠️ Бекенд ще оновлюється — чернетку збережено локально в браузері, натисніть «Зберегти в БД» ще раз після деплою.'
+          : `⚠️ Помилка збереження в БД: ${err.message}`
+      );
+    } finally {
+      setIsSavingDb(false);
+    }
   };
 
   const handleVerifyCode = async (codeOverride = null) => {
@@ -259,7 +510,6 @@ export default function CvAndReportsPage({ appData }) {
       const data = await apiFetch(`/api/verify/${encodeURIComponent(code)}`);
       setVerifyResult(data);
     } catch (err) {
-      // Якщо бекенд ще не має /api/verify/:code — перевіряємо по локальному списку користувача
       const localMatch = userSkills.find((s) => s.verificationCode === code);
       if (localMatch) {
         setVerifyResult({
@@ -289,8 +539,12 @@ export default function CvAndReportsPage({ appData }) {
     email: user?.email || generatedCv.email || '',
     englishLevel: user?.englishLevel || generatedCv.englishLevel || 'B2',
     headline: cvDraft.headline,
+    location: cvDraft.location,
+    workFormat: cvDraft.workFormat,
+    phoneOrTelegram: cvDraft.phoneOrTelegram,
     githubUrl: cvDraft.githubUrl,
     linkedinUrl: cvDraft.linkedinUrl,
+    portfolioUrl: cvDraft.portfolioUrl,
     photoDataUrl: cvDraft.photoDataUrl,
     summary: cvDraft.summary,
     sections: cvDraft.sections,
@@ -302,9 +556,12 @@ export default function CvAndReportsPage({ appData }) {
         .map((line) => line.trim().replace(/^[-•*]\s*/, ''))
         .filter(Boolean)
     })),
+    petProjects: cvDraft.petProjects || [],
     educationItems: cvDraft.educationItems || [],
+    languages: cvDraft.languages || [],
     publications: cvDraft.publications || [],
     achievements: cvDraft.achievements || [],
+    volunteering: cvDraft.volunteering || [],
     softSkills: cvDraft.softSkills || []
   });
 
@@ -351,7 +608,7 @@ export default function CvAndReportsPage({ appData }) {
 
   return (
     <div style={{ width: '100%', maxWidth: '100%' }}>
-      {/* Верхня панель експорту та керування конструктором (не друкується) */}
+      {/* Верхня панель експорту, вибору вакансії та збереження в БД (не друкується) */}
       <div className="glass-card no-print" style={{ marginBottom: '18px' }}>
         <div className="page-header-row" style={{ marginBottom: '12px' }}>
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>
@@ -360,16 +617,24 @@ export default function CvAndReportsPage({ appData }) {
               Конструктор CV, Сертифікат та Журнал
             </h1>
             <p style={{ margin: 0, color: 'var(--slate-700)', fontSize: '0.88rem' }}>
-              Структура PDF / Word: <strong>Стор. 1–2</strong> — одноколонкове CV із жирними ключовими словами під вакансію «{targetVacancy?.title}» • <strong>Стор. 3</strong> — офіційне підтвердження SkyPrep із кодами • <strong>Стор. 4</strong> — останні 3 співбесіди.
+              <strong>Стор. 1–2:</strong> одноколонкове CV із полями та жирними ключовими словами • <strong>Стор. 3:</strong> підтвердження SkyPrep із кодами • <strong>Стор. 4:</strong> останні 3 співбесіди.
             </p>
           </div>
 
           <div className="inline-action-row" style={{ gap: '8px' }}>
-            <button type="button" className="btn-primary" onClick={() => window.print()}>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={isSavingDb}
+              onClick={handleSaveCvToDatabase}
+            >
+              {isSavingDb ? '⏳ Зберігаємо...' : '💾 Зберегти CV в БД'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => window.print()}>
               🖨️ Друк / PDF
             </button>
             <button type="button" className="btn-amber" onClick={handleDownloadDocx}>
-              📝 Зберегти .docx (Word)
+              📝 .docx (Word)
             </button>
             <button type="button" className="btn-secondary" onClick={handleDownloadJson}>
               📥 JSON
@@ -377,32 +642,62 @@ export default function CvAndReportsPage({ appData }) {
           </div>
         </div>
 
-        <div className="inline-action-row" style={{ gap: '8px' }}>
-          <button
-            type="button"
-            className={showBuilder ? 'btn-primary' : 'btn-secondary'}
-            style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-            onClick={() => setShowBuilder((v) => !v)}
-          >
-            ⚙️ Редактор і перемикачі CV {showBuilder ? '▲' : '▼'}
-          </button>
-          <button
-            type="button"
-            className={showRecruiterTips ? 'btn-primary' : 'btn-secondary'}
-            style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-            onClick={() => setShowRecruiterTips((v) => !v)}
-          >
-            💡 Поради рекрутерів ({recommendations.length}) {showRecruiterTips ? '▲' : '▼'}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-            onClick={() => setCvDraft(buildInitialCvDraft({ user, generatedCv, userSkills }))}
-          >
-            ↺ Скинути шаблон CV
-          </button>
+        {/* Перемикач цільової вакансії для адаптації CV + кнопки панелей */}
+        <div className="page-header-row" style={{ gap: '10px' }}>
+          <div className="inline-action-row" style={{ gap: '8px', flex: '1 1 280px' }}>
+            <label style={{ fontSize: '0.82rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              🎯 Версія під вакансію:
+            </label>
+            <select
+              className="select-field select-responsive"
+              style={{ padding: '7px 10px', fontSize: '0.84rem', maxWidth: '340px' }}
+              value={targetVacancy?.id || ''}
+              onChange={(e) => onSelectVacancy && onSelectVacancy(e.target.value)}
+            >
+              {vacancies.map((v) => (
+                <option key={v.id} value={v.id}>
+                  [{v.track}] {v.title}
+                  {cvDraft.vacancyVariants?.[v.id] ? ' ✓ (збережено)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="inline-action-row" style={{ gap: '8px' }}>
+            <button
+              type="button"
+              className={showBuilder ? 'btn-primary' : 'btn-secondary'}
+              style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+              onClick={() => setShowBuilder((v) => !v)}
+            >
+              ⚙️ Редактор CV {showBuilder ? '▲' : '▼'}
+            </button>
+            <button
+              type="button"
+              className={showRecruiterTips ? 'btn-primary' : 'btn-secondary'}
+              style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+              onClick={() => setShowRecruiterTips((v) => !v)}
+            >
+              💡 Поради рекрутерів ({recommendations.length}) {showRecruiterTips ? '▲' : '▼'}
+            </button>
+          </div>
         </div>
+
+        {saveNotice && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '9px 13px',
+              borderRadius: '10px',
+              background: saveNotice.startsWith('⚠️') ? 'var(--amber-100)' : 'var(--emerald-100)',
+              color: saveNotice.startsWith('⚠️') ? '#92400e' : '#065f46',
+              fontSize: '0.84rem',
+              fontWeight: 600
+            }}
+          >
+            {saveNotice}
+          </div>
+        )}
       </div>
 
       {/* Панель порад рекрутерів (не друкується) */}
@@ -431,24 +726,37 @@ export default function CvAndReportsPage({ appData }) {
       {/* Панель редагування та вибору пунктів CV (не друкується) */}
       {showBuilder && (
         <div className="glass-card no-print" style={{ marginBottom: '20px' }}>
-          <h3 style={{ margin: '0 0 12px', color: 'var(--heading-color)' }}>
-            ⚙️ Налаштування CV: фото, розділи, скіли та контент
-          </h3>
+          <div className="page-header-row" style={{ marginBottom: '12px' }}>
+            <h3 style={{ margin: 0, color: 'var(--heading-color)' }}>
+              ⚙️ Профіль CV (LinkedIn-поля, пет-проєкти, мови, фото, збереження в БД)
+            </h3>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+              onClick={() => setCvDraft(buildDefaultMasterCv({ user, generatedCv, userSkills }))}
+            >
+              ↺ Скинути шаблон
+            </button>
+          </div>
 
           {/* Перемикачі розділів */}
           <div style={{ marginBottom: '16px' }}>
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--slate-700)', marginBottom: '6px' }}>
-              Які розділи включити у резюме (натисніть, щоб показати або приховати):
+              Розділи резюме (клік — додати / прибрати):
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {[
                 { key: 'summary', label: 'Summary' },
                 { key: 'hardSkills', label: 'Hard Skills' },
-                { key: 'experience', label: 'Experience & Projects' },
-                { key: 'education', label: 'Education & Certifications' },
+                { key: 'experience', label: 'Experience' },
+                { key: 'petProjects', label: 'Pet Projects & Demos' },
+                { key: 'education', label: 'Education & Certificates' },
+                { key: 'languages', label: 'Languages' },
                 { key: 'publications', label: 'Publications & Conferences' },
                 { key: 'achievements', label: 'Achievements' },
-                { key: 'softSkills', label: 'Soft Skills (Компетенція — доказ)' }
+                { key: 'volunteering', label: 'Volunteering (LinkedIn)' },
+                { key: 'softSkills', label: 'Soft Skills' }
               ].map((sec) => (
                 <button
                   key={sec.key}
@@ -464,16 +772,16 @@ export default function CvAndReportsPage({ appData }) {
             </div>
           </div>
 
-          {/* Шапка: фото, тайтл, GitHub, LinkedIn */}
-          <div className="grid-2" style={{ marginBottom: '14px' }}>
+          {/* LinkedIn-шапка: Тайтл, Фото, Локація, Формат роботи, Контакти */}
+          <div className="grid-2" style={{ marginBottom: '12px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>
-                Тайтл під іменем (для рекрутерів та ATS):
+                Тайтл під іменем (Headline як у LinkedIn):
               </label>
               <input
                 type="text"
                 className="input-field"
-                placeholder="Напр., AI/ML Engineer Intern | Data Science Student"
+                placeholder="Напр., AI/ML Engineer Intern | Data Science Student | Research Assistant"
                 value={cvDraft.headline}
                 onChange={(e) => setCvDraft({ ...cvDraft, headline: e.target.value })}
               />
@@ -481,7 +789,7 @@ export default function CvAndReportsPage({ appData }) {
 
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>
-                Фото для CV (опціонально, PNG/JPG):
+                Фото для CV (PNG / JPG):
               </label>
               <div className="inline-action-row" style={{ gap: '8px' }}>
                 <input
@@ -510,39 +818,103 @@ export default function CvAndReportsPage({ appData }) {
             </div>
           </div>
 
-          <div className="grid-2" style={{ marginBottom: '14px' }}>
+          <div className="form-grid-3" style={{ marginBottom: '12px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>
-                GitHub URL (pet-проєкти, ноутбуки):
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                Локація (LinkedIn):
+              </label>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="Lviv, Ukraine"
+                value={cvDraft.location || ''}
+                onChange={(e) => setCvDraft({ ...cvDraft, location: e.target.value })}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                Формат роботи / Open to Work:
+              </label>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="Remote / Hybrid • Full-time / Part-time"
+                value={cvDraft.workFormat || ''}
+                onChange={(e) => setCvDraft({ ...cvDraft, workFormat: e.target.value })}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                Телефон / Telegram (опц.):
+              </label>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="@username або +380..."
+                value={cvDraft.phoneOrTelegram || ''}
+                onChange={(e) => setCvDraft({ ...cvDraft, phoneOrTelegram: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid-3" style={{ marginBottom: '16px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                GitHub URL (виводиться текстом у PDF):
               </label>
               <input
                 type="url"
                 className="input-field"
                 placeholder="https://github.com/username"
-                value={cvDraft.githubUrl}
+                value={cvDraft.githubUrl || ''}
                 onChange={(e) => setCvDraft({ ...cvDraft, githubUrl: e.target.value })}
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>
-                LinkedIn URL (опціонально):
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                LinkedIn URL:
               </label>
               <input
                 type="url"
                 className="input-field"
                 placeholder="https://linkedin.com/in/username"
-                value={cvDraft.linkedinUrl}
+                value={cvDraft.linkedinUrl || ''}
                 onChange={(e) => setCvDraft({ ...cvDraft, linkedinUrl: e.target.value })}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, marginBottom: '4px' }}>
+                Portfolio / Website URL (опц.):
+              </label>
+              <input
+                type="url"
+                className="input-field"
+                placeholder="https://myportfolio.dev"
+                value={cvDraft.portfolioUrl || ''}
+                onChange={(e) => setCvDraft({ ...cvDraft, portfolioUrl: e.target.value })}
               />
             </div>
           </div>
 
-          {/* Summary */}
+          {/* Summary з кнопкою АВТОГЕНЕРАЦІЇ по всіх заповнених полях */}
           {cvDraft.sections.summary && (
-            <div style={{ marginBottom: '14px' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>
-                Summary (ключові слова під вакансію автоматично виділяться жирним у CV):
-              </label>
+            <div style={{ marginBottom: '16px' }}>
+              <div className="page-header-row" style={{ marginBottom: '6px' }}>
+                <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--heading-color)' }}>
+                  Summary (генерується автоматично з ваших полів CV під обрану вакансію):
+                </label>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '6px 12px', fontSize: '0.78rem' }}
+                  disabled={isGeneratingSummary}
+                  onClick={handleGenerateSummaryFromFields}
+                >
+                  {isGeneratingSummary
+                    ? '⏳ Генеруємо Summary...'
+                    : '✨ Згенерувати Summary по полях CV (AI)'}
+                </button>
+              </div>
               <textarea
                 className="textarea-field"
                 rows={3}
@@ -552,11 +924,11 @@ export default function CvAndReportsPage({ appData }) {
             </div>
           )}
 
-          {/* Hard Skills — вибір/додавання/прибирання інструментів */}
+          {/* Hard Skills */}
           {cvDraft.sections.hardSkills && (
             <div
               style={{
-                marginBottom: '14px',
+                marginBottom: '16px',
                 padding: '12px',
                 borderRadius: '12px',
                 background: 'var(--surface-subtle)',
@@ -564,7 +936,7 @@ export default function CvAndReportsPage({ appData }) {
               }}
             >
               <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '8px', color: 'var(--heading-color)' }}>
-                Hard Skills у CV (обирайте тільки релевантні або додайте потрібний інструмент — перша літера нормалізується автоматично):
+                Hard Skills у CV (обирайте тільки релевантні або додайте потрібний інструмент):
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
                 {allCandidateHardSkills.map((sk) => {
@@ -599,12 +971,215 @@ export default function CvAndReportsPage({ appData }) {
             </div>
           )}
 
-          {/* Досвід / Проєкти */}
+          {/* PET PROJECTS & DEMOS + фільтр та автовибір за стеком технологій! */}
+          {cvDraft.sections.petProjects && (
+            <div
+              style={{
+                marginBottom: '16px',
+                padding: '12px 14px',
+                borderRadius: '12px',
+                border: '1px solid var(--sky-300)',
+                background: 'var(--bg-card)'
+              }}
+            >
+              <div className="page-header-row" style={{ marginBottom: '10px' }}>
+                <div>
+                  <strong style={{ fontSize: '0.88rem', color: 'var(--heading-color)' }}>
+                    🚀 Pet Projects & Live Demos (відбір у резюме за стеком технологій):
+                  </strong>
+                </div>
+                <div className="inline-action-row" style={{ gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    onClick={handleAutoSelectPetProjectsByVacancy}
+                  >
+                    🎯 Автовибір під вакансію
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                    onClick={() =>
+                      setCvDraft((prev) => ({
+                        ...prev,
+                        petProjects: [
+                          ...(prev.petProjects || []),
+                          {
+                            id: `pet_${Date.now()}`,
+                            enabled: true,
+                            title: 'New Pet Project / Notebook Demo',
+                            description: 'Implemented end-to-end solution and measured key performance metrics.',
+                            techStack: 'Python, Pandas, scikit-learn',
+                            repoUrl: 'https://github.com/username/project',
+                            demoUrl: ''
+                          }
+                        ]
+                      }))
+                    }
+                  >
+                    + Додати пет-проєкт
+                  </button>
+                </div>
+              </div>
+
+              {/* Чіпси фільтрації/вибору проєктів за технологією зі стеку */}
+              {allPetTechTags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '10px', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--slate-500)' }}>
+                    Обрати проєкти зі стеком:
+                  </span>
+                  <button
+                    type="button"
+                    className={petTechFilter === 'ALL' ? 'btn-primary' : 'btn-secondary'}
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() => setPetTechFilter('ALL')}
+                  >
+                    Усі
+                  </button>
+                  {allPetTechTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={petTechFilter === tag ? 'btn-primary' : 'btn-secondary'}
+                      style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                      onClick={() => handleSelectPetProjectsByTech(tag)}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {(cvDraft.petProjects || []).map((proj, idx) => (
+                  <div
+                    key={proj.id}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: proj.enabled !== false ? '1px solid var(--sky-400)' : '1px dashed var(--sky-200)',
+                      background: 'var(--surface-subtle)'
+                    }}
+                  >
+                    <div className="inline-action-row" style={{ justifyContent: 'space-between', marginBottom: '6px' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700 }}>
+                        <input
+                          type="checkbox"
+                          checked={proj.enabled !== false}
+                          onChange={(e) =>
+                            setCvDraft((prev) => {
+                              const copy = [...prev.petProjects];
+                              copy[idx] = { ...copy[idx], enabled: e.target.checked };
+                              return { ...prev, petProjects: copy };
+                            })
+                          }
+                        />
+                        Включити пет-проєкт у CV
+                      </label>
+                      {(cvDraft.petProjects || []).length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                          onClick={() =>
+                            setCvDraft((prev) => ({
+                              ...prev,
+                              petProjects: prev.petProjects.filter((x) => x.id !== proj.id)
+                            }))
+                          }
+                        >
+                          Видалити
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid-2" style={{ marginBottom: '6px' }}>
+                      <input
+                        type="text"
+                        className="input-field"
+                        style={{ fontSize: '0.82rem' }}
+                        placeholder="Назва пет-проєкту"
+                        value={proj.title}
+                        onChange={(e) =>
+                          setCvDraft((prev) => {
+                            const copy = [...prev.petProjects];
+                            copy[idx] = { ...copy[idx], title: e.target.value };
+                            return { ...prev, petProjects: copy };
+                          })
+                        }
+                      />
+                      <input
+                        type="text"
+                        className="input-field"
+                        style={{ fontSize: '0.82rem' }}
+                        placeholder="Стек технологій (через кому: Python, LSTM, Kalman Filter)"
+                        value={proj.techStack || ''}
+                        onChange={(e) =>
+                          setCvDraft((prev) => {
+                            const copy = [...prev.petProjects];
+                            copy[idx] = { ...copy[idx], techStack: e.target.value };
+                            return { ...prev, petProjects: copy };
+                          })
+                        }
+                      />
+                    </div>
+                    <textarea
+                      className="textarea-field"
+                      rows={2}
+                      style={{ fontSize: '0.82rem', marginBottom: '6px' }}
+                      placeholder="Короткий опис задачі та результату (1–2 речення)..."
+                      value={proj.description || ''}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.petProjects];
+                          copy[idx] = { ...copy[idx], description: e.target.value };
+                          return { ...prev, petProjects: copy };
+                        })
+                      }
+                    />
+                    <div className="grid-2">
+                      <input
+                        type="url"
+                        className="input-field"
+                        style={{ fontSize: '0.78rem' }}
+                        placeholder="GitHub Repo URL (виводиться текстом у PDF)"
+                        value={proj.repoUrl || ''}
+                        onChange={(e) =>
+                          setCvDraft((prev) => {
+                            const copy = [...prev.petProjects];
+                            copy[idx] = { ...copy[idx], repoUrl: e.target.value };
+                            return { ...prev, petProjects: copy };
+                          })
+                        }
+                      />
+                      <input
+                        type="url"
+                        className="input-field"
+                        style={{ fontSize: '0.78rem' }}
+                        placeholder="Live Demo URL (опціонально)"
+                        value={proj.demoUrl || ''}
+                        onChange={(e) =>
+                          setCvDraft((prev) => {
+                            const copy = [...prev.petProjects];
+                            copy[idx] = { ...copy[idx], demoUrl: e.target.value };
+                            return { ...prev, petProjects: copy };
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Досвід */}
           {cvDraft.sections.experience && (
-            <div style={{ marginBottom: '14px' }}>
+            <div style={{ marginBottom: '16px' }}>
               <div className="page-header-row" style={{ marginBottom: '8px' }}>
                 <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--heading-color)' }}>
-                  Experience & Projects (action-oriented, кожен пункт із нового рядка):
+                  Experience (action-oriented, кожне досягнення з нового рядка):
                 </label>
                 <button
                   type="button"
@@ -618,17 +1193,17 @@ export default function CvAndReportsPage({ appData }) {
                         {
                           id: `exp_${Date.now()}`,
                           enabled: true,
-                          roleTitle: 'Research Assistant / Project Role | Organization',
-                          period: '2024 – Present',
+                          roleTitle: 'Scientific Research Assistant | Lviv Polytechnic',
+                          period: 'Sep 2024 – Present',
                           bulletsText:
-                            'Developed data preprocessing pipeline using Python and Pandas.\nBuilt predictive model and evaluated results with cross-validation.',
-                          techStack: 'Python, Pandas, scikit-learn'
+                            'Developed pipelines for sensor data collection and preprocessing using Python.\nBuilt time-series forecasting models with LSTM networks.',
+                          techStack: 'Python, NumPy, Pandas, TensorFlow, scikit-learn'
                         }
                       ]
                     }))
                   }
                 >
-                  + Додати досвід / проєкт
+                  + Додати досвід
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -655,7 +1230,7 @@ export default function CvAndReportsPage({ appData }) {
                             })
                           }
                         />
-                        Включити блок #{idx + 1} у CV
+                        Включити досвід #{idx + 1} у CV
                       </label>
                       {cvDraft.experienceItems.length > 1 && (
                         <button
@@ -678,7 +1253,7 @@ export default function CvAndReportsPage({ appData }) {
                         type="text"
                         className="input-field"
                         style={{ fontSize: '0.82rem' }}
-                        placeholder="Посада / Назва проєкту"
+                        placeholder="Посада | Організація"
                         value={item.roleTitle}
                         onChange={(e) =>
                           setCvDraft((prev) => {
@@ -707,7 +1282,7 @@ export default function CvAndReportsPage({ appData }) {
                       className="textarea-field"
                       rows={3}
                       style={{ fontSize: '0.82rem', marginBottom: '6px' }}
-                      placeholder="Кожне досягнення з нового рядка (Action Verb + Tech + Result)..."
+                      placeholder="Кожне досягнення з нового рядка..."
                       value={item.bulletsText}
                       onChange={(e) =>
                         setCvDraft((prev) => {
@@ -721,7 +1296,7 @@ export default function CvAndReportsPage({ appData }) {
                       type="text"
                       className="input-field"
                       style={{ fontSize: '0.8rem' }}
-                      placeholder="Tech stack (напр., Python, Pandas, TensorFlow, SQL)"
+                      placeholder="Tech stack"
                       value={item.techStack}
                       onChange={(e) =>
                         setCvDraft((prev) => {
@@ -737,12 +1312,12 @@ export default function CvAndReportsPage({ appData }) {
             </div>
           )}
 
-          {/* Додаткові компактні секції: Education, Publications, Achievements, Soft Skills */}
+          {/* Мови, Освіта, Досягнення, Публікації, Волонтерство, Soft Skills */}
           <div className="grid-2">
-            {cvDraft.sections.education && (
+            {cvDraft.sections.languages && (
               <div>
                 <div className="page-header-row" style={{ marginBottom: '6px' }}>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>Education & Certifications:</label>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>🌐 Мови (Languages):</label>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -750,7 +1325,77 @@ export default function CvAndReportsPage({ appData }) {
                     onClick={() =>
                       setCvDraft((prev) => ({
                         ...prev,
-                        educationItems: [...prev.educationItems, { id: `edu_${Date.now()}`, enabled: true, text: '' }]
+                        languages: [
+                          ...(prev.languages || []),
+                          { id: `lang_${Date.now()}`, enabled: true, name: 'Polish', level: 'Intermediate (B1)' }
+                        ]
+                      }))
+                    }
+                  >
+                    + Додати мову
+                  </button>
+                </div>
+                {(cvDraft.languages || []).map((lang, idx) => (
+                  <div key={lang.id} className="inline-action-row" style={{ gap: '6px', marginBottom: '6px' }}>
+                    <input
+                      type="checkbox"
+                      checked={lang.enabled !== false}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.languages];
+                          copy[idx] = { ...copy[idx], enabled: e.target.checked };
+                          return { ...prev, languages: copy };
+                        })
+                      }
+                    />
+                    <input
+                      type="text"
+                      className="input-field"
+                      style={{ flex: '1 1 110px', fontSize: '0.8rem', padding: '6px 8px' }}
+                      placeholder="Мова (English, Ukrainian...)"
+                      value={lang.name}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.languages];
+                          copy[idx] = { ...copy[idx], name: e.target.value };
+                          return { ...prev, languages: copy };
+                        })
+                      }
+                    />
+                    <input
+                      type="text"
+                      className="input-field"
+                      style={{ flex: '1 1 140px', fontSize: '0.8rem', padding: '6px 8px' }}
+                      placeholder="Рівень (Native, B2, C1...)"
+                      value={lang.level}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.languages];
+                          copy[idx] = { ...copy[idx], level: e.target.value };
+                          return { ...prev, languages: copy };
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {cvDraft.sections.education && (
+              <div>
+                <div className="page-header-row" style={{ marginBottom: '6px' }}>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>Education & Certificates:</label>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() =>
+                      setCvDraft((prev) => ({
+                        ...prev,
+                        educationItems: [
+                          ...prev.educationItems,
+                          { id: `edu_${Date.now()}`, enabled: true, text: '', link: '' }
+                        ]
                       }))
                     }
                   >
@@ -774,7 +1419,7 @@ export default function CvAndReportsPage({ appData }) {
                       type="text"
                       className="input-field"
                       style={{ flex: 1, fontSize: '0.8rem', padding: '6px 9px' }}
-                      placeholder="Університет або сертифікат (напр., Genesis Tech)..."
+                      placeholder="Університет або сертифікат (Genesis Tech, Data Science School...)"
                       value={ed.text}
                       onChange={(e) =>
                         setCvDraft((prev) => {
@@ -843,7 +1488,7 @@ export default function CvAndReportsPage({ appData }) {
               <div>
                 <div className="page-header-row" style={{ marginBottom: '6px' }}>
                   <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                    Publications & Conferences (додавайте лінк якщо є):
+                    Publications & Conferences (лінк виводиться текстом):
                   </label>
                   <button
                     type="button"
@@ -895,13 +1540,62 @@ export default function CvAndReportsPage({ appData }) {
                       type="url"
                       className="input-field"
                       style={{ fontSize: '0.76rem', padding: '5px 9px', marginLeft: '22px' }}
-                      placeholder="Посилання (опціонально — якщо немає, залиште порожнім)"
+                      placeholder="DOI / URL (опціонально — якщо немає, залиште порожнім)"
                       value={pub.link || ''}
                       onChange={(e) =>
                         setCvDraft((prev) => {
                           const copy = [...prev.publications];
                           copy[idx] = { ...copy[idx], link: e.target.value };
                           return { ...prev, publications: copy };
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {cvDraft.sections.volunteering && (
+              <div>
+                <div className="page-header-row" style={{ marginBottom: '6px' }}>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 700 }}>Volunteering & Community:</label>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() =>
+                      setCvDraft((prev) => ({
+                        ...prev,
+                        volunteering: [...(prev.volunteering || []), { id: `vol_${Date.now()}`, enabled: true, text: '' }]
+                      }))
+                    }
+                  >
+                    + Додати
+                  </button>
+                </div>
+                {(cvDraft.volunteering || []).map((vol, idx) => (
+                  <div key={vol.id} className="inline-action-row" style={{ gap: '6px', marginBottom: '6px' }}>
+                    <input
+                      type="checkbox"
+                      checked={vol.enabled !== false}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.volunteering];
+                          copy[idx] = { ...copy[idx], enabled: e.target.checked };
+                          return { ...prev, volunteering: copy };
+                        })
+                      }
+                    />
+                    <input
+                      type="text"
+                      className="input-field"
+                      style={{ flex: 1, fontSize: '0.8rem', padding: '6px 9px' }}
+                      value={vol.text}
+                      onChange={(e) =>
+                        setCvDraft((prev) => {
+                          const copy = [...prev.volunteering];
+                          copy[idx] = { ...copy[idx], text: e.target.value };
+                          return { ...prev, volunteering: copy };
                         })
                       }
                     />
@@ -963,11 +1657,11 @@ export default function CvAndReportsPage({ appData }) {
       )}
 
       {/* ===================================================================== */}
-      {/* СТОРІНКИ 1–2 PDF: ПОВНЕ ОДНОКОЛОНКОВЕ CV (без кількох колонок тексту!) */}
+      {/* СТОРІНКИ 1–2 PDF: ПОВНЕ ОДНОКОЛОНКОВЕ CV (з полями і текстом URL!)    */}
       {/* ===================================================================== */}
       <div className="glass-card glass-card-strong" style={{ marginBottom: '22px' }}>
         <div className="cv-single-column-sheet">
-          {/* Шапка CV (Фото + ПІБ + Тайтл + Контакти) */}
+          {/* Шапка CV (Фото + ПІБ + Тайтл + Контакти + видимі текстові URL!) */}
           <div className="cv-header-flex">
             {exportReadyCv.photoDataUrl && (
               <img
@@ -976,50 +1670,63 @@ export default function CvAndReportsPage({ appData }) {
                 className="cv-avatar-photo"
               />
             )}
-            <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+            <div style={{ minWidth: 0, flex: '1 1 260px' }}>
               <span className="skill-category-tag no-print">
-                Стор. 1–2 PDF • Одноколонкове ATS-резюме (ключові слова під вакансію виділені жирним)
+                Стор. 1–2 PDF • Одноколонкове ATS-резюме (усі посилання видимі текстом)
               </span>
-              <h2 style={{ margin: '4px 0 2px', fontSize: '1.6rem', color: 'var(--heading-color)' }}>
+              <h2 style={{ margin: '4px 0 2px', fontSize: '1.65rem', color: 'var(--heading-color)' }}>
                 {exportReadyCv.fullName}
               </h2>
               <div style={{ fontWeight: 700, color: 'var(--sky-700)', fontSize: '1.02rem' }}>
                 {exportReadyCv.headline}
               </div>
+
               <div
                 style={{
                   fontSize: '0.84rem',
-                  color: 'var(--slate-500)',
+                  color: 'var(--slate-700)',
                   marginTop: '6px',
                   display: 'flex',
                   flexWrap: 'wrap',
-                  gap: '10px',
-                  wordBreak: 'break-word'
+                  gap: '10px'
                 }}
               >
+                {exportReadyCv.location && <span>📍 {exportReadyCv.location}</span>}
                 <span>📧 {exportReadyCv.email}</span>
-                <span>🌐 English: {exportReadyCv.englishLevel}</span>
-                {exportReadyCv.githubUrl && (
-                  <a
-                    href={exportReadyCv.githubUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: 'var(--sky-700)', fontWeight: 700 }}
-                  >
-                    💻 GitHub
-                  </a>
-                )}
-                {exportReadyCv.linkedinUrl && (
-                  <a
-                    href={exportReadyCv.linkedinUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: 'var(--sky-700)', fontWeight: 700 }}
-                  >
-                    🔗 LinkedIn
-                  </a>
-                )}
+                {exportReadyCv.phoneOrTelegram && <span>💬 {exportReadyCv.phoneOrTelegram}</span>}
+                {exportReadyCv.workFormat && <span>💼 {exportReadyCv.workFormat}</span>}
               </div>
+
+              {(exportReadyCv.githubUrl || exportReadyCv.linkedinUrl || exportReadyCv.portfolioUrl) && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                    fontSize: '0.82rem'
+                  }}
+                >
+                  {exportReadyCv.githubUrl && (
+                    <div>
+                      <strong>GitHub: </strong>
+                      <span className="cv-plain-url">{formatDisplayUrl(exportReadyCv.githubUrl)}</span>
+                    </div>
+                  )}
+                  {exportReadyCv.linkedinUrl && (
+                    <div>
+                      <strong>LinkedIn: </strong>
+                      <span className="cv-plain-url">{formatDisplayUrl(exportReadyCv.linkedinUrl)}</span>
+                    </div>
+                  )}
+                  {exportReadyCv.portfolioUrl && (
+                    <div>
+                      <strong>Portfolio: </strong>
+                      <span className="cv-plain-url">{formatDisplayUrl(exportReadyCv.portfolioUrl)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1027,7 +1734,7 @@ export default function CvAndReportsPage({ appData }) {
           {exportReadyCv.sections.summary && exportReadyCv.summary && (
             <section className="cv-section-block">
               <h3 className="cv-section-heading">Summary</h3>
-              <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.6, color: 'var(--text-main)' }}>
+              <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
                 <HighlightedText text={exportReadyCv.summary} keywords={vacancyKeywords} />
               </p>
             </section>
@@ -1037,7 +1744,7 @@ export default function CvAndReportsPage({ appData }) {
           {exportReadyCv.sections.hardSkills && exportReadyCv.includedHardSkills.length > 0 && (
             <section className="cv-section-block">
               <h3 className="cv-section-heading">Hard Skills</h3>
-              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.7, color: 'var(--text-main)' }}>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.75, color: 'var(--text-main)' }}>
                 <HighlightedText
                   text={exportReadyCv.includedHardSkills
                     .map((s) => normalizeSkillCapitalization(s))
@@ -1048,11 +1755,11 @@ export default function CvAndReportsPage({ appData }) {
             </section>
           )}
 
-          {/* EXPERIENCE & PROJECTS (збільшені відступи для легкої читабельності!) */}
+          {/* EXPERIENCE */}
           {exportReadyCv.sections.experience &&
             exportReadyCv.experienceItems.some((e) => e.enabled !== false) && (
               <section className="cv-section-block">
-                <h3 className="cv-section-heading">Experience & Projects</h3>
+                <h3 className="cv-section-heading">Experience</h3>
                 {exportReadyCv.experienceItems
                   .filter((e) => e.enabled !== false)
                   .map((proj) => (
@@ -1072,7 +1779,7 @@ export default function CvAndReportsPage({ appData }) {
                           margin: '0 0 8px',
                           paddingLeft: '20px',
                           fontSize: '0.89rem',
-                          lineHeight: 1.6,
+                          lineHeight: 1.65,
                           color: 'var(--text-main)'
                         }}
                       >
@@ -1093,46 +1800,97 @@ export default function CvAndReportsPage({ appData }) {
               </section>
             )}
 
+          {/* PET PROJECTS & LIVE DEMOS (посилання текстом + стек технологій!) */}
+          {exportReadyCv.sections.petProjects &&
+            exportReadyCv.petProjects.some((p) => p.enabled !== false && p.title.trim()) && (
+              <section className="cv-section-block">
+                <h3 className="cv-section-heading">Pet Projects & Live Demos</h3>
+                {exportReadyCv.petProjects
+                  .filter((p) => p.enabled !== false && p.title.trim())
+                  .map((proj) => (
+                    <div key={proj.id} className="cv-exp-entry">
+                      <strong style={{ display: 'block', fontSize: '0.96rem', color: 'var(--heading-color)', marginBottom: '4px' }}>
+                        {proj.title}
+                      </strong>
+                      {proj.description && (
+                        <p style={{ margin: '0 0 6px', fontSize: '0.89rem', lineHeight: 1.6, color: 'var(--text-main)' }}>
+                          <HighlightedText text={proj.description} keywords={vacancyKeywords} />
+                        </p>
+                      )}
+                      {proj.techStack && (
+                        <div style={{ fontSize: '0.83rem', color: 'var(--sky-800)', marginBottom: '4px' }}>
+                          <strong>Tech stack: </strong>
+                          <HighlightedText text={proj.techStack} keywords={vacancyKeywords} />
+                        </div>
+                      )}
+                      {(proj.repoUrl || proj.demoUrl) && (
+                        <div style={{ fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          {proj.repoUrl && (
+                            <div>
+                              <strong>GitHub: </strong>
+                              <span className="cv-plain-url">{formatDisplayUrl(proj.repoUrl)}</span>
+                            </div>
+                          )}
+                          {proj.demoUrl && (
+                            <div>
+                              <strong>Live Demo: </strong>
+                              <span className="cv-plain-url">{formatDisplayUrl(proj.demoUrl)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </section>
+            )}
+
           {/* EDUCATION & CERTIFICATIONS */}
           {exportReadyCv.sections.education &&
             exportReadyCv.educationItems.some((e) => e.enabled !== false && e.text.trim()) && (
               <section className="cv-section-block">
                 <h3 className="cv-section-heading">Education & Certifications</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.6 }}>
+                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.educationItems
                     .filter((e) => e.enabled !== false && e.text.trim())
                     .map((ed) => (
-                      <li key={ed.id} style={{ marginBottom: '4px' }}>
+                      <li key={ed.id} style={{ marginBottom: '5px' }}>
                         <HighlightedText text={ed.text} keywords={vacancyKeywords} />
+                        {ed.link && (
+                          <span className="cv-plain-url"> — {formatDisplayUrl(ed.link)}</span>
+                        )}
                       </li>
                     ))}
                 </ul>
               </section>
             )}
 
-          {/* PUBLICATIONS & CONFERENCES */}
+          {/* LANGUAGES */}
+          {exportReadyCv.sections.languages &&
+            exportReadyCv.languages.some((l) => l.enabled !== false && l.name.trim()) && (
+              <section className="cv-section-block">
+                <h3 className="cv-section-heading">Languages</h3>
+                <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.65, color: 'var(--text-main)' }}>
+                  {exportReadyCv.languages
+                    .filter((l) => l.enabled !== false && l.name.trim())
+                    .map((l) => `${l.name} — ${l.level}`)
+                    .join('   •   ')}
+                </p>
+              </section>
+            )}
+
+          {/* PUBLICATIONS & CONFERENCES (посилання текстом, якщо є) */}
           {exportReadyCv.sections.publications &&
             exportReadyCv.publications.some((p) => p.enabled !== false && p.title.trim()) && (
               <section className="cv-section-block">
                 <h3 className="cv-section-heading">Publications & Conferences</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.6 }}>
+                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.publications
                     .filter((p) => p.enabled !== false && p.title.trim())
                     .map((pub) => (
-                      <li key={pub.id} style={{ marginBottom: '4px' }}>
+                      <li key={pub.id} style={{ marginBottom: '5px' }}>
                         <HighlightedText text={pub.title} keywords={vacancyKeywords} />
                         {pub.link && (
-                          <>
-                            {' — '}
-                            <a
-                              href={pub.link}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{ color: 'var(--sky-700)', fontWeight: 600 }}
-                            >
-                              Посилання
-                            </a>
-                          </>
+                          <span className="cv-plain-url"> — {formatDisplayUrl(pub.link)}</span>
                         )}
                       </li>
                     ))}
@@ -1145,11 +1903,11 @@ export default function CvAndReportsPage({ appData }) {
             exportReadyCv.achievements.some((a) => a.enabled !== false && a.text.trim()) && (
               <section className="cv-section-block">
                 <h3 className="cv-section-heading">Achievements</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.6 }}>
+                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.achievements
                     .filter((a) => a.enabled !== false && a.text.trim())
                     .map((ach) => (
-                      <li key={ach.id} style={{ marginBottom: '4px' }}>
+                      <li key={ach.id} style={{ marginBottom: '5px' }}>
                         <HighlightedText text={ach.text} keywords={vacancyKeywords} />
                       </li>
                     ))}
@@ -1157,12 +1915,29 @@ export default function CvAndReportsPage({ appData }) {
               </section>
             )}
 
-          {/* SOFT SKILLS (Компетенція — одразу підтвердження) */}
+          {/* VOLUNTEERING & COMMUNITY */}
+          {exportReadyCv.sections.volunteering &&
+            exportReadyCv.volunteering.some((v) => v.enabled !== false && v.text.trim()) && (
+              <section className="cv-section-block">
+                <h3 className="cv-section-heading">Volunteering & Community</h3>
+                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
+                  {exportReadyCv.volunteering
+                    .filter((v) => v.enabled !== false && v.text.trim())
+                    .map((vol) => (
+                      <li key={vol.id} style={{ marginBottom: '5px' }}>
+                        <HighlightedText text={vol.text} keywords={vacancyKeywords} />
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            )}
+
+          {/* SOFT SKILLS */}
           {exportReadyCv.sections.softSkills &&
             exportReadyCv.softSkills.some((s) => s.enabled !== false && s.name.trim()) && (
               <section className="cv-section-block">
                 <h3 className="cv-section-heading">Soft Skills</h3>
-                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.6 }}>
+                <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.89rem', lineHeight: 1.65 }}>
                   {exportReadyCv.softSkills
                     .filter((s) => s.enabled !== false && s.name.trim())
                     .map((sf) => (
@@ -1198,7 +1973,6 @@ export default function CvAndReportsPage({ appData }) {
           )}
         </div>
 
-        {/* Сітка всіх підтверджених та активних скілів із унікальними кодами перевірки */}
         <div className="grid-3" style={{ marginBottom: '16px' }}>
           {userSkills.map((sk) => (
             <div key={sk.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -1243,7 +2017,6 @@ export default function CvAndReportsPage({ appData }) {
           ))}
         </div>
 
-        {/* Інтерактивна перевірка справжності коду (не друкується) */}
         <div
           className="no-print"
           style={{
