@@ -135,25 +135,25 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
 
   return (
     <div>
-      {/* Вітальний банер */}
-      <div className="glass-card" style={{ marginBottom: '22px' }}>
+      {/* Вітальний банер + компактна панель метрик */}
+      <div className="glass-card" style={{ marginBottom: '14px', padding: '18px 22px' }}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '16px'
+            gap: '12px'
           }}
         >
           <div>
             <span className="skill-category-tag">
               {user?.targetRole} • {user?.seniority}
             </span>
-            <h1 style={{ margin: '4px 0 6px', fontSize: '1.65rem', color: 'var(--heading-color)' }}>
+            <h1 style={{ margin: '2px 0 4px', fontSize: '1.5rem', color: 'var(--heading-color)' }}>
               Привіт, {user?.name}!
             </h1>
-            <p style={{ margin: 0, color: 'var(--slate-700)', maxWidth: '680px', fontSize: '0.92rem' }}>
+            <p style={{ margin: 0, color: 'var(--slate-700)', maxWidth: '680px', fontSize: '0.88rem' }}>
               Тренуйся проходити технічні співбесіди, рухай флажки скілів за поріг 75% та підтримуй знання у тонусі щосезону.
             </p>
           </div>
@@ -163,7 +163,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
               className="btn-primary"
               onClick={() => navigate('/interview')}
             >
-              🎯 Почати співбесіду
+              📝 Почати тренування
             </button>
             <button
               type="button"
@@ -174,49 +174,49 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
             </button>
           </div>
         </div>
-      </div>
 
-      {/* 4 плитки статистики */}
-      <div className="grid-4-stats">
-        <div className="stat-tile">
-          <span className="stat-tile-label">Підтверджені скіли</span>
-          <span className="stat-tile-value" style={{ color: 'var(--emerald-600)' }}>
-            {verifiedCount} / {userSkills.length}
-          </span>
-          <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
-            Рівень ≥ 75% (Тест + Теорія + Код)
-          </span>
-        </div>
+        {/* Компактна смуга 4 ключових метрик без зайвого розриву */}
+        <div className="profile-hero-stats">
+          <div className="profile-hero-stat-item">
+            <span className="stat-tile-label">Підтверджені скіли</span>
+            <span className="profile-hero-stat-value" style={{ color: 'var(--emerald-600)' }}>
+              {verifiedCount} / {userSkills.length}
+            </span>
+            <span style={{ fontSize: '0.74rem', color: 'var(--slate-500)' }}>
+              Поріг ≥ 75% (Тест + Теорія + Код)
+            </span>
+          </div>
 
-        <div className="stat-tile">
-          <span className="stat-tile-label">Сезонна перевірка</span>
-          <span
-            className="stat-tile-value"
-            style={{ color: needsReverifyCount > 0 ? 'var(--amber-600)' : 'var(--sky-700)' }}
-          >
-            {needsReverifyCount}
-          </span>
-          <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
-            {needsReverifyCount > 0 ? 'Потрібен експрес-тест 🔄' : 'Усі скіли актуальні'}
-          </span>
-        </div>
+          <div className="profile-hero-stat-item">
+            <span className="stat-tile-label">Сезонна перевірка</span>
+            <span
+              className="profile-hero-stat-value"
+              style={{ color: needsReverifyCount > 0 ? 'var(--amber-600)' : 'var(--sky-700)' }}
+            >
+              {needsReverifyCount}
+            </span>
+            <span style={{ fontSize: '0.74rem', color: 'var(--slate-500)' }}>
+              {needsReverifyCount > 0 ? 'Потрібен експрес-тест 🔄' : 'Усі скіли актуальні'}
+            </span>
+          </div>
 
-        <div className="stat-tile">
-          <span className="stat-tile-label">Match Score</span>
-          <span className="stat-tile-value">{activeAnalysis?.currentMatchScore || 0}%</span>
-          <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
-            {activeVacancy?.title || user?.targetRole}
-          </span>
-        </div>
+          <div className="profile-hero-stat-item">
+            <span className="stat-tile-label">Match Score</span>
+            <span className="profile-hero-stat-value">{activeAnalysis?.currentMatchScore || 0}%</span>
+            <span style={{ fontSize: '0.74rem', color: 'var(--slate-500)' }}>
+              {activeVacancy?.title || user?.targetRole}
+            </span>
+          </div>
 
-        <div className="stat-tile">
-          <span className="stat-tile-label">Після Roadmap</span>
-          <span className="stat-tile-value" style={{ color: 'var(--sky-600)' }}>
-            {activeAnalysis?.projectedMatchScore || 0}%
-          </span>
-          <span style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
-            В процесі: {claimedCount} скілів
-          </span>
+          <div className="profile-hero-stat-item">
+            <span className="stat-tile-label">Після Roadmap</span>
+            <span className="profile-hero-stat-value" style={{ color: 'var(--sky-600)' }}>
+              {activeAnalysis?.projectedMatchScore || 0}%
+            </span>
+            <span style={{ fontSize: '0.74rem', color: 'var(--slate-500)' }}>
+              В процесі: {claimedCount} скілів
+            </span>
+          </div>
         </div>
       </div>
 
@@ -224,7 +224,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
         <div
           className="glass-card"
           style={{
-            marginBottom: '18px',
+            marginBottom: '14px',
             padding: '10px 16px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -244,7 +244,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
       )}
 
       {/* Блок 1: Профіль кандидата — на всю ширину */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <div className="glass-card" style={{ width: '100%' }}>
           <div className="page-header-row" style={{ marginBottom: '14px' }}>
             <div>
