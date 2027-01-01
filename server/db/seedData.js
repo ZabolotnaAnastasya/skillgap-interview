@@ -769,8 +769,8 @@ const eightyFiveDaysAgoIso = new Date(Date.now() - 85 * 24 * 60 * 60 * 1000).toI
 export const SEED_USERS = [
   {
     id: 'user_demo_1',
-    name: 'Анастасія',
-    email: 'anastasiia@skyprep.io',
+    name: 'Тестовий юзер',
+    email: 'demo@skyprep.io',
     passwordHash: 'demo123',
     targetRole: 'AI Engineer',
     seniority: 'Junior / Middle',
