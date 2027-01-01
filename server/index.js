@@ -364,10 +364,27 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ token, ...buildBootstrapPayload(user.id) });
 });
 
-app.post('/api/auth/demo', (_req, res) => {
+app.post('/api/auth/demo', async (_req, res) => {
   const demoUser = db.users.find((u) => u.id === 'user_demo_1') || db.users[0];
   if (!demoUser) {
     return res.status(404).json({ error: 'Демо-профіль не знайдено.' });
+  }
+  let demoUpdated = false;
+  if (demoUser.id === 'user_demo_1' && demoUser.name === 'Анастасія') {
+    demoUser.name = 'Тестовий юзер';
+    demoUpdated = true;
+  }
+  if (
+    demoUser.id === 'user_demo_1' &&
+    demoUser.email === 'anastasiia@skyprep.io' &&
+    !db.users.some((u) => u.id !== demoUser.id && u.email === 'demo@skyprep.io')
+  ) {
+    demoUser.email = 'demo@skyprep.io';
+    demoUpdated = true;
+  }
+  if (demoUpdated) {
+    await syncUserToSupabase(demoUser);
+    if (!dbStatus.supabaseConnected) saveLocalDb(db);
   }
   const token = signToken({ userId: demoUser.id, email: demoUser.email });
   res.json({ token, ...buildBootstrapPayload(demoUser.id) });

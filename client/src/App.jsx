@@ -267,7 +267,7 @@ function AppContent() {
             onClick={toggleTheme}
             title="Перемкнути денне / нічне зоряне небо"
           >
-            {theme === 'dark' ? '☀️ День' : '🌙 Ніч (Зорі)'}
+            {theme === 'dark' ? '☀️ День' : '🌙 Ніч'}
           </button>
 
           {isAuthenticated ? (

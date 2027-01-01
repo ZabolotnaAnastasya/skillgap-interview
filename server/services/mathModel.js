@@ -86,7 +86,7 @@ export function evaluateSkillWithForgetting(userSkill, skillMeta, simulatedDaysO
 }
 
 /**
- * 3. Динамічний рух флажка успішності (\Delta M) після відповіді на питання/завдання
+ * Динамічний рух флажка успішності (\Delta M) після відповіді на питання/завдання
  * Враховує:
  * - якість відповіді scoreRatio \in [0..1]
  * - складність питання difficulty \in {1, 2, 3}
@@ -137,7 +137,7 @@ export function computeFlagMovement({
 }
 
 /**
- * 4. Адаптивний вибір складності наступного питання на основі поточного положення флажка
+ * Адаптивний вибір складності наступного питання на основі поточного положення флажка
  */
 export function selectAdaptiveDifficulty(effectiveMasteryScore = 40) {
   if (effectiveMasteryScore < 45) return 1; // Easy — базові концепції
@@ -146,7 +146,7 @@ export function selectAdaptiveDifficulty(effectiveMasteryScore = 40) {
 }
 
 /**
- * 5. Розрахунок Match Score (%) кандидата відносно обраної вакансії
+ * Розрахунок Match Score (%) кандидата відносно обраної вакансії
  * та побудова ранжованого Roadmap рекомендацій (що вивчити для найбільшого імпакту)
  */
 export function calculateVacancyMatchAndRoadmap(vacancy, evaluatedUserSkills, allSkillsMap, allQuestions = []) {
