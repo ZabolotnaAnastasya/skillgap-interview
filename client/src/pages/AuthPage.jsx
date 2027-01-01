@@ -327,7 +327,7 @@ export default function AuthPage({ onAuthSuccess }) {
             onClick={handleDemoLogin}
             disabled={loading}
           >
-            ✨ Швидкий демо-вхід (Анастасія • AI Engineer)
+            ✨ Швидкий демо-вхід (Тестовий юзер • AI Engineer)
           </button>
           <Link
             to="/"

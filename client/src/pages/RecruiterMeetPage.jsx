@@ -1630,7 +1630,7 @@ export default function RecruiterMeetPage({ appData, onSelectVacancy, onRefresh 
               <RecruiterAvatar frownLevel={0} waitSeconds={0} isSpeaking={false} />
             </div>
             <h2 style={{ margin: '8px 0 6px', color: 'var(--heading-color)' }}>
-              Готова почати імітовану співбесіду?
+              Готовий(а) почати імітовану співбесіду?
             </h2>
             <p style={{ maxWidth: '580px', margin: '0 auto 16px', color: 'var(--slate-700)', fontSize: '0.9rem' }}>
               {selectedProject

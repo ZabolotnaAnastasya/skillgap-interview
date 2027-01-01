@@ -126,8 +126,16 @@ export default function GuestVacanciesPage({ publicVacancies = [], backendConnec
         <div className="grid-2">
           {filtered.map((vac) => (
             <div key={vac.id} className="skill-flag-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
-                <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ minWidth: 0, flex: '1 1 200px' }}>
                   <span className="skill-category-tag">
                     {vac.track} • {vac.seniority}
                   </span>
@@ -139,8 +147,11 @@ export default function GuestVacanciesPage({ publicVacancies = [], backendConnec
                   </div>
                 </div>
 
-                <span className="status-pill claimed">
-                  {vac.matchedQuestionIds?.length || 0} завдань
+                <span
+                  className="status-pill claimed"
+                  style={{ whiteSpace: 'nowrap', wordBreak: 'normal', flexShrink: 0 }}
+                >
+                  {vac.matchedQuestionIds?.length || 0}{'\u00A0'}завдань
                 </span>
               </div>
 

@@ -323,7 +323,7 @@ export default function InterviewTrainerPage({
           </div>
         </div>
 
-        {/* Блок вибору скілів для AI-генерації (додати / прибрати скіли) */}
+        {/* Блок вибору скілів для AI-генерації */}
         <div
           style={{
             display: 'flex',

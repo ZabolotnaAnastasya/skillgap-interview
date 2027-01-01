@@ -374,7 +374,7 @@ export default function DashboardProfilePage({ appData, onRefresh, onStartSkillS
 
               <form onSubmit={handleCreateCustomSkill}>
                 <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                  ✨ Або створити власний скіл (будь-яка технологія)
+                  ✨ Cтворити власний скіл
                 </label>
                 <div className="inline-action-row" style={{ marginTop: '6px' }}>
                   <input
